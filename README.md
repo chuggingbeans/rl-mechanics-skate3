@@ -126,6 +126,8 @@ every row with the RL defaults above. Hidden test aid unchanged:
 * Car–world hits cancel velocity into the surface (no wall bounce/tumble); no wall-riding.
 * Car–ball friction/spin and car rotation from hits are not modelled (framework side).
 * No car–skater or car–car collision; the skater's own movement stays Skate 3's.
+* **No car audio yet** (engine, boost, jump, ball-hit sounds): the plugin ABI has no sound callback,
+  so it needs another appended host hook (see `research/modding/PLUGINS.md` in the CE repo).
 
 ## Repository layout
 
@@ -134,7 +136,7 @@ crates/rl_mechanics_skate3/          Rust cdylib + rlib (the plugin)
   src/abi.rs                         Skate 3 CE plugin ABI v1 structs + exported s3_plugin_api + callbacks (draw_mesh appended)
   src/host.rs                        Host trait over host->sweep/log, WorldAdapter (core CollisionWorld); Host::draw_mesh
   src/game.rs                        state machine: skater/car modes, spawning, enter/exit, ticks, camera, HUD, submit_draws()
-  tests/plugin_tests.rs              19 integration tests + 5 unit tests = 24 (incl. draw hook + old 56-byte host compat + settings/camera/keybind tests)
+  tests/plugin_tests.rs              22 integration tests + 5 unit tests = 27 (incl. draw hook + old 56-byte host compat + settings/camera/keybind + coasting/low-lip tests)
   pack/                              info.json, thumb.png, README.txt staged into RocketLeague.sce
   tools/build_pack.py                release build (static CRT) -> dist/RocketLeague.sce + optional --install; copies .s3mesh too
   tools/blender_export_s3mesh.py     Blender: export a game static mesh (.s3mesh) + embedded PNG textures
@@ -144,7 +146,7 @@ docs/SKATE3_PLUGIN.md                design, ABI notes, implementation status, t
 ## Build & test
 
 ```bash
-cargo test -p rl_mechanics_skate3          # 5 unit + 19 integration tests = 24
+cargo test -p rl_mechanics_skate3          # 5 unit + 22 integration tests = 27
 python crates/rl_mechanics_skate3/tools/build_pack.py            # release DLL + dist/RocketLeague.sce
 ```
 
@@ -159,8 +161,12 @@ The framework dependency is pinned by git revision in the root `Cargo.toml`.
 ### Hidden-run test aid
 
 `SKATE3_PLUGIN_TEST="drive"` (spawn, enter, boost+jump+dodge, report, exit), `"ball"` (spawn car
-+ ball, drive into the ball) or `"spawn"` (enter/exit placement) drives a hidden run with no
-input and logs state every 0.5 s as `PLUGIN rocket-league: ...`. Example:
++ ball, drive into the ball), `"spawn"` (enter/exit placement) or `"keys"` (scripted keyboard
+drive through the real `read_controls` path: W throttle, coast, W+D turn) drives a hidden run with
+no input and logs state every 0.5 s as `PLUGIN rocket-league: ...`. Add `trace` (e.g.
+`SKATE3_PLUGIN_TEST="keys trace"`, or just `trace` in a normal launch) for a `trace` line every
+0.25 s in the car: position, velocity, ground flag, mapped controls and wall-hull contact.
+Example:
 
 ```powershell
 $env:SKATE3_PLUGIN_TEST='drive'

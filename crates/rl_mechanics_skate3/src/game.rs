@@ -429,6 +429,9 @@ enum TestKind {
     Ball,
     /// Spawn car, enter, wait, exit (placement check).
     Spawn,
+    /// Spawn car, enter, then drive through synthetic keyboard input (`scripted_frame`) so the
+    /// real `read_controls` path is exercised: W 0.6-1.8 s, coast 1.8-3.8 s, W+D 3.8-5.0 s.
+    Keys,
 }
 
 /// Test script helper for hidden runs (`SKATE3_PLUGIN_TEST="drive|ball|spawn"`).
@@ -480,6 +483,13 @@ pub struct Game {
     ball_cam: bool,
     /// Camera swivel offset around the car (rad, + = right); springs back to 0 on release.
     cam_swivel: f32,
+    /// Diagnostics: `SKATE3_PLUGIN_TEST="trace"` logs the car state + controls every 0.25 s in
+    /// normal play too (and the test scripts trace automatically).
+    trace: bool,
+    next_trace: f64,
+    /// Last tick's mapped controls and wall-hull contact (fraction + normal, core frame).
+    last_controls: CarControls,
+    last_hit: Option<(f32, Vec3)>,
 }
 
 impl Game {
@@ -490,8 +500,10 @@ impl Game {
             Some("drive") => Some(TestKind::Drive),
             Some("ball") => Some(TestKind::Ball),
             Some("spawn") => Some(TestKind::Spawn),
+            Some("keys") => Some(TestKind::Keys),
             _ => None,
         };
+        let trace = kind.is_some() || test.split_whitespace().any(|w| w == "trace");
         let test_car = test
             .split_whitespace()
             .find_map(|w| match w {
@@ -528,6 +540,10 @@ impl Game {
             exit_requested: false,
             ball_cam: settings.ball_cam_on(),
             cam_swivel: 0.0,
+            trace,
+            next_trace: 0.25,
+            last_controls: CarControls::default(),
+            last_hit: None,
         }
     }
 
@@ -610,8 +626,16 @@ impl Game {
     // ---------------------------------------------------------------------------------------------
 
     /// Run one game frame.
-    pub fn frame(&mut self, host: &dyn Host, frame: &FrameInput, out: &mut Output) {
+    pub fn frame(&mut self, host: &dyn Host, raw_frame: &FrameInput, out: &mut Output) {
         *out = Output::default();
+        // Hidden-run `keys` script: synthesise keyboard input so the real `read_controls` path runs.
+        let scripted;
+        let frame = if raw_frame.hidden && self.test.kind == Some(TestKind::Keys) {
+            scripted = Self::scripted_frame(raw_frame, self.clock);
+            &scripted
+        } else {
+            raw_frame
+        };
 
         if frame.scene != self.scene {
             self.reset_scene(host, frame.scene);
@@ -679,9 +703,64 @@ impl Game {
             self.update_cam_swivel(frame);
             self.fill_car_output(host, frame, out);
         }
+        if self.trace && self.mode == Mode::Car && self.clock >= self.next_trace {
+            self.next_trace = self.clock + 0.25;
+            self.trace_line(host);
+        }
         // Meshes the host draws (when the game has the appended draw hook; older games ignore them).
         self.submit_draws(host);
         self.update_edges(frame);
+    }
+
+    /// Hidden `keys` script input: W (throttle) 0.6-1.8 s, coast 1.8-3.8 s, W+D (turn) 3.8-5.0 s,
+    /// D only 5.0-5.8 s (release throttle while turning), then coast.
+    fn scripted_frame(base: &FrameInput, t: f64) -> FrameInput {
+        let mut f = base.clone();
+        f.keys = [0; 256];
+        if (0.6..1.8).contains(&t) || (3.8..5.0).contains(&t) {
+            f.keys[VK_W as usize] = 1;
+        }
+        if (3.8..5.0).contains(&t) || (5.0..5.8).contains(&t) {
+            f.keys[VK_D as usize] = 1;
+        }
+        f
+    }
+
+    /// Diagnostics line (`SKATE3_PLUGIN_TEST="trace"`): car state + mapped controls + wall hits.
+    fn trace_line(&self, host: &dyn Host) {
+        let Some(car) = self.car.as_ref() else { return };
+        let adapter = WorldAdapter::new(host);
+        let g = adapter.to_game(car.pos);
+        let c = self.last_controls;
+        let hit = match self.last_hit {
+            Some((f, n)) => format!("hit=f{:.2}/n({:.2},{:.2},{:.2})", f, n.x, n.y, n.z),
+            None => "hit=-".to_string(),
+        };
+        self.say(
+            host,
+            format!(
+                "trace t {:.2} pos=({:.2},{:.2},{:.2})m v=({:.0},{:.0},{:.0}) spd={:.0} ground={} thr={:.2} steer={:.2} yaw={:.2} pitch={:.2} roll={:.2} hb={} jump={} boost={} hbval={:.2} {}",
+                self.clock,
+                nz(g[0]),
+                nz(g[1]),
+                nz(g[2]),
+                car.vel.x,
+                car.vel.y,
+                car.vel.z,
+                car.vel.length(),
+                car.is_on_ground as u8,
+                c.throttle,
+                c.steer,
+                c.yaw,
+                c.pitch,
+                c.roll,
+                c.handbrake as u8,
+                c.jump as u8,
+                c.boost as u8,
+                car.handbrake_val,
+                hit
+            ),
+        );
     }
 
     /// Queue this frame's meshes with the host's draw hook: the parked/driven car and the ball, in
@@ -689,8 +768,17 @@ impl Game {
     fn submit_draws(&self, host: &dyn Host) {
         let units = Units::STOCK;
         if let Some(car) = &self.car {
-            let pos = units.pos_to_engine_yup(car.pos);
-            let q = units.rot_to_engine_yup(car.rot);
+            // In the car, draw at the same interpolated pose as the camera (prev/cur tick + the
+            // accumulator fraction) so the mesh moves smoothly at display rates above 120 Hz.
+            let (pos_core, rot_core) = if self.mode == Mode::Car {
+                let dt = self.cfg.tick_dt() as f64;
+                let alpha = (self.accumulator / dt).clamp(0.0, 1.0) as f32;
+                (self.prev_car.0.lerp(self.cur_car.0, alpha), self.prev_car.1.slerp(self.cur_car.1, alpha))
+            } else {
+                (car.pos, car.rot)
+            };
+            let pos = units.pos_to_engine_yup(pos_core);
+            let q = units.rot_to_engine_yup(rot_core);
             let mesh = match self.car_kind {
                 CarChoice::Octane => MODEL_CAR_OCTANE,
                 CarChoice::Dominus => MODEL_CAR_DOMINUS,
@@ -736,6 +824,9 @@ impl Game {
         self.exit_requested = false;
         self.ball_cam = self.settings.ball_cam_on();
         self.cam_swivel = 0.0;
+        self.next_trace = self.clock + 0.25;
+        self.last_hit = None;
+        self.last_controls = CarControls::default();
         if had_car || scene != u32::MAX {
             self.say(host, format!("scene {scene}: car and ball cleared"));
         }
@@ -1262,6 +1353,7 @@ impl Game {
                     self.read_controls(frame, grounded)
                 }
             };
+            self.last_controls = c;
             self.simulate_tick(&adapter, &c, dt, &hitbox);
         }
         if self.accumulator >= dt as f64 {
@@ -1297,7 +1389,7 @@ impl Game {
         step_car_with(&mut car, &tick_controls, &tick_cfg, adapter, dt);
 
         // --- car vs world walls / obstacles (hitbox corner sweeps) ---
-        self.resolve_car_hull(adapter, &mut car, start_pos, start_rot, hitbox);
+        self.last_hit = self.resolve_car_hull(adapter, &mut car, start_pos, start_rot, hitbox);
 
         // --- ball ---
         if let Some(mut ball) = self.ball.take() {
@@ -1354,17 +1446,34 @@ impl Game {
         self.car = Some(car);
     }
 
+    /// Lowest height (uu, car-local up) a wall-hull probe ray starts from. The hitbox bottom corners
+    /// sit only 2.7 uu up on the Octane and 0.1 uu on the Dominus, while the world ray probe is a
+    /// 1 uu sphere: probing from the true bottom corners puts the sphere inside the ground and
+    /// snags on kerbs, low lips and steep terrain triangles beside the road, pinning the car and
+    /// cancelling its speed every tick. Starting 3 uu up clears anything the wheels roll over
+    /// (walls, props and ceilings are still hit by the upper corners and the raised bottom ones).
+    const HULL_PROBE_MIN_UP_UU: f32 = 3.0;
+
     /// Sweep the hitbox's 8 corners along the car's displacement and stop the car at the first
-    /// wall / prop / ceiling contact (floors are handled by the core's ground probe).
-    fn resolve_car_hull(&self, adapter: &WorldAdapter, car: &mut CarState, prev_pos: Vec3, prev_rot: Quat, hitbox: &CarHitbox) {
+    /// wall / prop / ceiling contact (floors are handled by the core's ground probe). Returns the
+    /// contact (fraction along the displacement, normal, core frame) when a wall was hit.
+    fn resolve_car_hull(
+        &self,
+        adapter: &WorldAdapter,
+        car: &mut CarState,
+        prev_pos: Vec3,
+        prev_rot: Quat,
+        hitbox: &CarHitbox,
+    ) -> Option<(f32, Vec3)> {
         let delta = car.pos - prev_pos;
         let dist = delta.length();
         if dist < 1e-4 {
-            return;
+            return None;
         }
         let dir = delta / dist;
         let mut best: Option<(f32, Vec3)> = None;
-        for local in hitbox.local_corners() {
+        for mut local in hitbox.local_corners() {
+            local.z = local.z.max(Self::HULL_PROBE_MIN_UP_UU);
             let p0 = prev_pos + prev_rot * local;
             let Some(hit) = adapter.raycast(p0, dir, dist + 0.05) else { continue };
             // Floors, ramps and shallow slopes belong to the core ground model.
@@ -1377,12 +1486,18 @@ impl Game {
             }
         }
         if let Some((f, n)) = best {
-            car.pos = prev_pos + delta * f;
+            // A probe that starts already touching a surface only counts when the car is moving
+            // into it; grazing / pulling away leaves the motion alone.
             let vn = car.vel.dot(n);
+            if f > 0.0 || vn < 0.0 {
+                car.pos = prev_pos + delta * f;
+            }
             if vn < 0.0 {
                 car.vel -= n * vn;
             }
+            return Some((f, n));
         }
+        None
     }
 
     /// Chase camera + HUD + skater-streaming follow for the current frame.
@@ -1528,6 +1643,13 @@ impl Game {
                 TestKind::Spawn => {
                     self.test_controls = Some(CarControls::default());
                     if t >= 1.2 && !self.test.exited {
+                        self.exit_requested = true;
+                    }
+                }
+                TestKind::Keys => {
+                    // No CarControls override: `scripted_frame` feeds the real `read_controls`.
+                    self.test_controls = None;
+                    if t >= 6.5 && !self.test.exited {
                         self.exit_requested = true;
                     }
                 }

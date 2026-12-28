@@ -69,7 +69,13 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
     * **car hull collision**: the hitbox's 8 corners (`CarHitbox::local_corners`) are raycast
       along the car's displacement; the earliest non-floor hit (normal.z â‰¤ 0.5) clamps the car's
       position and cancels the velocity component into the wall (ceiling hits included; floors
-      and shallow slopes are left to the core's ground probe);
+      and shallow slopes are left to the core's ground probe). Probe origins are raised to at
+      least 3 uu above the car origin (`HULL_PROBE_MIN_UP_UU`): the hitbox bottom corners sit
+      2.7 uu up on the Octane but only 0.1 uu on the Dominus, and the world ray probe is a 1 uu
+      sphere, so probing from the true bottom corners put the sphere inside the ground and
+      snagged on kerbs, low lips and steep terrain triangles beside the road (the car was pinned
+      and its speed cancelled every tick). A probe that starts already touching only counts when
+      the car is moving into it;
     * **ball hit**: `collide_car_ball` (framework) â€” pushes the ball out of the box, contact
       impulse with 180:30 mass ratio, RocketSim `Ball::_OnHit` extra hit impulse (two-tick
       cooldown), speed clamp; extra impulses > 50 uu/s are logged;
@@ -89,7 +95,9 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
     horizontal car->ball direction (ball cam); right-stick swivel rotates it about the car.
     Stiffness trails the camera further back at speed by `(1 - stiffness) * 120 uu * (speed / 2300)`.
     Car cam forward is level tilted down by `|angle|` degrees (default 3). `focus` is the car
-    position in game metres. The camera stays horizontal (no roll/pitch from car rotation).
+    position in game metres. The camera stays horizontal (no roll/pitch from car rotation). The
+    car mesh is drawn (`submit_draws`) at the same interpolated pose as the camera, so it moves
+    smoothly at display rates above the 120 Hz tick rate (300 fps with vsync off).
   * **HUD**: `"<Car>  <speed> uu/s (<m/s>)  Boost <n>%[  SUPERSONIC]"` (â‰¤ 63 bytes).
   * **Pause / loss of control**: `held` stops ticks but keeps `possess` and the camera; `allowed=0`
     or `enabled=0` releases the car and places the skater; a new `scene` clears car and ball.
@@ -147,7 +155,7 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
 ## Tested
 
 * `cargo test -p rl_mechanics_skate3`: 5 unit tests (host adapter, ABI layout/table, settings rows
-  match the game option tables and RL defaults) + 19 integration tests with a fake flat-floor/arena
+  match the game option tables and RL defaults) + 22 integration tests with a fake flat-floor/arena
   world (incl. draw hook behaviour and old 56-byte host compatibility): skater default, spawn
   positions, enter range + instant enter, exit placement, model switch + settings (Dominus hitbox,
   start boost, camera FOV), pad + keyboard driving to 2300 uu/s with HUD and camera checks,
@@ -157,7 +165,15 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
   right_stick_swivels_the_camera_at_the_swivel_speed_and_springs_back,
   controller_keybinds_follow_the_settings, ball_cam_aims_at_the_ball_and_toggles,
   keyboard_layout_setting_switches_between_rocket_league_and_classic,
-  deadzone_dodge_deadzone_and_sensitivities_change_the_drive.
+  deadzone_dodge_deadzone_and_sensitivities_change_the_drive,
+  releasing_throttle_coasts_instead_of_stopping,
+  hidden_keys_script_drives_and_coasts_through_the_real_controls,
+  dominus_crosses_low_lips_instead_of_being_stopped_by_the_ground_level_probe (a 1.5 cm lip that
+  the old ground-level Dominus probes snagged on). The hidden-run `keys` script drives the real
+  keyboard path in the installed game at the University career spawn: with a Dominus it now coasts
+  999 -> 859 -> 715 -> 571 -> 431 -> 286 -> 142 -> 0 uu/s over 1.9 s after W is released (the old
+  hull probes pinned it at the snow-bank lip 0.9 m from the spawn with `hit=f0.00` every tick);
+  `trace` logs the car state and mapped controls every 0.25 s in normal play too.
 * Hidden runs in the real installed game (0.3.x build 931377, University career spawn
   `308.68, 75.05, -438.96`), scratch profile/config, `--hidden --mute-audio --no-controller
   --menu-open 0 --mod rocket-league=on --plugins-dir dist`:

@@ -122,14 +122,14 @@ fn game_pos(p: Vec3) -> Vec3 {
     Vec3::from_array(Units::STOCK.pos_to_engine_yup(p))
 }
 
-fn run(game: &mut Game, host: &MockWorld, f: &FrameInput) -> Output {
+fn run<H: Host>(game: &mut Game, host: &H, f: &FrameInput) -> Output {
     let mut out = Output::default();
     game.frame(host, f, &mut out);
     out
 }
 
 /// Hold keys/buttons for `frames` frames.
-fn hold(game: &mut Game, host: &MockWorld, mut f: FrameInput, keys: &[u8], buttons: u16, frames: usize) -> Output {
+fn hold<H: Host>(game: &mut Game, host: &H, mut f: FrameInput, keys: &[u8], buttons: u16, frames: usize) -> Output {
     f.keys = [0; 256];
     for &k in keys {
         f.keys[k as usize] = 1;
@@ -142,19 +142,19 @@ fn hold(game: &mut Game, host: &MockWorld, mut f: FrameInput, keys: &[u8], butto
     out
 }
 
-fn tap_keys(game: &mut Game, host: &MockWorld, base: FrameInput, keys: &[u8]) -> Output {
+fn tap_keys<H: Host>(game: &mut Game, host: &H, base: FrameInput, keys: &[u8]) -> Output {
     let out = hold(game, host, base.clone(), keys, 0, 1);
     hold(game, host, base, &[], 0, 1); // release frame (edge reset)
     out
 }
 
-fn tap_button(game: &mut Game, host: &MockWorld, base: FrameInput, btn: u16) -> Output {
+fn tap_button<H: Host>(game: &mut Game, host: &H, base: FrameInput, btn: u16) -> Output {
     let out = hold(game, host, base.clone(), &[], btn, 1);
     hold(game, host, base, &[], 0, 1);
     out
 }
 
-fn enter_car_spawned(game: &mut Game, host: &MockWorld, base: FrameInput) -> Output {
+fn enter_car_spawned<H: Host>(game: &mut Game, host: &H, base: FrameInput) -> Output {
     // Spawn the car ahead of the skater, walk up to it and press F to enter. The returned
     // output is the enter frame itself (then one release frame runs).
     tap_keys(game, host, base.clone(), &[VK_F5]);
@@ -749,15 +749,20 @@ fn draw_hook_gets_car_and_ball_meshes_in_both_modes() {
     let mut drive = near.clone();
     drive.pad_connected = true;
     drive.right_trigger = 255;
+    let mut out = Output::default();
     for _ in 0..30 {
-        run(&mut game, &host, &drive);
+        out = run(&mut game, &host, &drive);
     }
     let draws = host.draws();
     assert_eq!(draws.len(), 30, "one car draw per frame while driving");
     let (mesh, pos, rot, _) = draws.last().unwrap();
     assert_eq!(mesh, "mod/models/octane.s3mesh");
     let g = game_pos(game.car().unwrap().pos);
-    assert!((pos[0] - g.x).abs() < 0.01 && (pos[1] - g.y).abs() < 0.01 && (pos[2] - g.z).abs() < 0.01, "draw at the car: {pos:?} vs {g:?}");
+    // The mesh is drawn at the same interpolated pose as the camera (out.focus): between the
+    // previous tick and the current one, so never behind by more than one 1/120 s tick of travel.
+    assert!((pos[0] - out.focus[0]).abs() < 0.01 && (pos[1] - out.focus[1]).abs() < 0.01 && (pos[2] - out.focus[2]).abs() < 0.01, "draw at the interpolated car pose (focus): {pos:?} vs {:?}", out.focus);
+    let lag = g.z - pos[2];
+    assert!(lag >= -0.002 && lag < 0.25, "draw lags the current tick by at most one tick: {lag} m (car {g:?} draw {pos:?})");
     assert!((rot[0]).abs() < 1e-3 && (rot[1] + std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3 && (rot[3] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3, "unchanged heading quaternion: {rot:?}");
     assert!(pos[2] > 5.0, "car moved forward: {pos:?}");
 
@@ -1268,6 +1273,163 @@ fn deadzone_dodge_deadzone_and_sensitivities_change_the_drive() {
     assert!(dj.has_double_jumped && !dj.has_flipped, "0.80 dodge deadzone: half stick = double jump");
     let flip = second_jump(8); // 0.50
     assert!(flip.has_flipped && !flip.has_double_jumped, "0.50 dodge deadzone: half stick = dodge");
+}
+
+#[test]
+fn releasing_throttle_coasts_instead_of_stopping() {
+    let host = MockWorld::open();
+    let mut base = frame(1.0 / 60.0);
+    base.pad_connected = true;
+    let mut game = Game::new("");
+    let out = enter_car_spawned(&mut game, &host, base.clone());
+    assert!(out.possess);
+
+    // Hold the throttle (RT) for 1.5 s, then release it.
+    let mut drive = base.clone();
+    drive.right_trigger = 255;
+    for _ in 0..90 {
+        run(&mut game, &host, &drive);
+    }
+    let fast = game.car().unwrap().vel.length();
+    assert!(fast > 1200.0, "drove to speed: {fast}");
+    let mut coast = base.clone();
+    let mut last = fast;
+    for i in 0..90 {
+        run(&mut game, &host, &coast);
+        let v = game.car().unwrap().vel.length();
+        assert!(v <= last + 1e-3, "coasting never speeds up: {last} -> {v}");
+        last = v;
+        if i == 29 {
+            // After 0.5 s with no throttle the car is still rolling (Rocket League coasting is
+            // 0.15 * brake accel = 525 uu/s^2, not an instant stop).
+            assert!(v > fast - 0.5 * 525.0 - 50.0, "still rolling after 0.5 s: {v} (was {fast})");
+        }
+    }
+    // 1.5 s of coasting from ~1600 uu/s leaves the car moving (does not stop dead).
+    assert!(last > 400.0, "still moving after 1.5 s of coasting: {last} (was {fast})");
+}
+
+#[test]
+fn hidden_keys_script_drives_and_coasts_through_the_real_controls() {
+    let host = MockWorld::open();
+    let mut game = Game::new("keys");
+    let mut f = frame(1.0 / 60.0);
+    f.hidden = true;
+    let mut t = 0.0f32;
+    let mut peak = 0.0f32;
+    let mut early_coast = 0.0f32;
+    let mut late_coast = 0.0f32;
+    let mut turned = 0.0f32;
+    for _ in 0..(6.8 * 60.0) as usize {
+        run(&mut game, &host, &f);
+        t += 1.0 / 60.0;
+        if let Some(car) = game.car() {
+            let speed = car.vel.length();
+            if t <= 1.82 {
+                peak = peak.max(speed);
+            }
+            if (2.0..2.2).contains(&t) {
+                early_coast = early_coast.max(speed);
+            }
+            if (3.4..3.6).contains(&t) {
+                late_coast = late_coast.max(speed);
+            }
+            if (4.8..5.0).contains(&t) {
+                turned = turned.min(car.forward().x);
+            }
+        }
+    }
+    assert!(peak > 800.0, "W drives the car (throttle only): peak {peak}");
+    assert!(early_coast > peak - 300.0, "0.3 s after releasing W the car is still rolling: {early_coast} (peak {peak})");
+    assert!(late_coast > 50.0, "1.7 s of coasting still leaves the car rolling: {late_coast}");
+    assert!(turned < -0.2, "W+D turns right on the ground: forward.x {turned}");
+    assert!(!game.in_car(), "the keys script exits at 6.5 s");
+}
+
+/// Floor at y = 0 plus a low vertical lip at z = `lip_z` (x in -20..20 m, y in 0..`lip_h`), like
+/// the kerb / snow lip beside a pavement: an object the wheels roll over but a 1 uu probe sphere
+/// sitting on the ground would snag on.
+struct LipWorld {
+    lip_z: f32,
+    lip_h: f32,
+    logs: RefCell<Vec<String>>,
+}
+
+impl Host for LipWorld {
+    fn log(&self, line: &str) {
+        self.logs.borrow_mut().push(line.to_string());
+    }
+
+    fn sweep(&self, a: [f32; 3], b: [f32; 3], radius: f32) -> Option<SweepHit> {
+        let a = Vec3::from_array(a);
+        let delta = Vec3::from_array(b) - a;
+        // Floor y = 0, normal +Y.
+        let mut best: Option<SweepHit> = None;
+        let s0 = a.y - radius;
+        let ds = delta.y;
+        if s0 <= 0.0 {
+            if ds < -1e-6 {
+                best = Some(SweepHit { fraction: 0.0, position: [a.x, 0.0, a.z], normal: [0.0, 1.0, 0.0] });
+            }
+        } else if ds < 0.0 && s0 + ds <= 0.0 {
+            let fraction = s0 / -ds;
+            let c = a + delta * fraction;
+            best = Some(SweepHit { fraction, position: [c.x, 0.0, c.z], normal: [0.0, 1.0, 0.0] });
+        }
+        // Lip front face at z = lip_z, normal -Z, from y = 0 to lip_h.
+        let n = Vec3::NEG_Z;
+        let point = Vec3::new(0.0, 0.0, self.lip_z);
+        let s0 = (a - point).dot(n) - radius;
+        let ds = delta.dot(n);
+        let fraction = if s0 <= 0.0 {
+            if ds < -1e-6 {
+                Some(0.0)
+            } else {
+                None
+            }
+        } else if ds < 0.0 && s0 + ds <= 0.0 {
+            Some(s0 / -ds)
+        } else {
+            None
+        };
+        if let Some(fraction) = fraction {
+            let center = a + delta * fraction;
+            let contact = center - n * radius;
+            if contact.y <= self.lip_h && contact.y >= -radius && contact.x.abs() <= 20.0 {
+                if best.map_or(true, |h| fraction < h.fraction) {
+                    best = Some(SweepHit { fraction, position: contact.to_array(), normal: n.to_array() });
+                }
+            }
+        }
+        best
+    }
+}
+
+#[test]
+fn dominus_crosses_low_lips_instead_of_being_stopped_by_the_ground_level_probe() {
+    let host = LipWorld { lip_z: 1.2, lip_h: 0.015, logs: RefCell::new(Vec::new()) };
+    let mut game = Game::new("");
+    game.set_setting("car", 1); // Dominus: hitbox bottom is only 0.1 uu (1 mm) above the ground
+    let mut base = frame(1.0 / 60.0);
+    base.player = [0.0, 0.0, -2.0]; // the car spawns 3.6 m ahead at z = 1.6, 0.4 m before the lip
+    tap_keys(&mut game, &host, base.clone(), &[VK_F5]);
+    assert!(host.logs.borrow().iter().any(|l| l.contains("spawned Dominus at (0.00, 0.00, 1.60) m")), "logs: {:?}", host.logs.borrow());
+    let mut near = base.clone();
+    near.player = [0.0, 0.0, 0.5]; // within reach of the car's hitbox at z = 1.6
+    let out = tap_keys(&mut game, &host, near.clone(), &[VK_F]);
+    assert!(out.possess);
+
+    let mut drive = near;
+    drive.pad_connected = true;
+    drive.right_trigger = 255;
+    for _ in 0..90 {
+        run(&mut game, &host, &drive);
+    }
+    let car = game.car().unwrap().clone();
+    let g = game_pos(car.pos);
+    let speed = car.vel.length();
+    assert!(g.z > 4.5, "drove over the 1.5 cm lip (old ground-level probes pinned the car at z ~ 1.2): {g:?}");
+    assert!(speed > 700.0, "still at driving speed after the lip: {speed}");
 }
 
 // ---------------------------------------------------------------------------------------------
