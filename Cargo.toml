@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/rl_mechanics_skate3"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/chuggingbeans/rl-mechanics-skate3"
+authors = ["chuggingbeans"]
+
+[workspace.dependencies]
+glam = "0.34"
+# Engine-agnostic Rocket League mechanics framework (separate repository).
+rl_mechanics = { git = "https://github.com/chuggingbeans/rl-mechanics.git", rev = "86ffb9e813914fbec06ce38634940ba2127d679d" }

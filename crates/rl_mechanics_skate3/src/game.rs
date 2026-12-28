@@ -1,0 +1,1170 @@
+//! The Rocket League plugin's game logic: pure Rust, testable with a fake [`Host`].
+//!
+//! Two modes:
+//! * **Skater** (default): the plugin does not possess the player; Skate 3 runs normally. The
+//!   plugin only listens for spawn / enter keys, keeps the spawned car and ball in memory and
+//!   keeps a moving ball live on the map.
+//! * **Car**: the plugin possesses the player (`Output::possess`), hides the skater through the
+//!   host, drives the core's car + ball at 120 Hz against the map's collision and supplies a
+//!   chase camera and HUD. Leaving puts the skater on foot next to the car.
+
+use glam::{Quat, Vec3};
+use rl_mechanics::consts::*;
+use rl_mechanics::{
+    collide_car_ball, step_ball_with, step_car_with, BallHitTracker, BallState, BoostState, CarControls, CarHitbox,
+    CarState, CollisionWorld, MechanicsConfig, Units,
+};
+
+use crate::host::{ground_below, Host, WorldAdapter};
+
+/// How close (uu) the skater must be to the car's hitbox to enter it: 2.5 m.
+pub const ENTER_RANGE_UU: f32 = 250.0;
+/// Spawn distance: car ahead of the skater, metres.
+const SPAWN_CAR_AHEAD_M: f32 = 3.6;
+/// Spawn distance: ball ahead of the skater / car, metres.
+const SPAWN_BALL_AHEAD_M: f32 = 2.6;
+/// Hidden skater follow distance (uu) and period (s), like First Person Bhop.
+const FOLLOW_DISTANCE_UU: f32 = 2000.0;
+const FOLLOW_INTERVAL_S: f64 = 1.5;
+/// Maximum simulation ticks per rendered frame (hitches drop the excess).
+const MAX_TICKS_PER_FRAME: u32 = 16;
+/// Fall recovery: below the last ground by this much (uu, 120 m) or this long in the air below it.
+const FALL_HARD_DROP_UU: f32 = 12000.0;
+const FALL_AIR_LIMIT_S: f32 = 8.0;
+const FALL_SOFT_DROP_UU: f32 = 2000.0;
+
+// XInput button bits (`S3PluginFrame::buttons`).
+pub const PAD_DPAD_UP: u16 = 0x0001;
+pub const PAD_DPAD_DOWN: u16 = 0x0002;
+pub const PAD_DPAD_LEFT: u16 = 0x0004;
+pub const PAD_DPAD_RIGHT: u16 = 0x0008;
+pub const PAD_LB: u16 = 0x0100;
+pub const PAD_RB: u16 = 0x0200;
+pub const PAD_A: u16 = 0x1000;
+pub const PAD_B: u16 = 0x2000;
+pub const PAD_X: u16 = 0x4000;
+pub const PAD_Y: u16 = 0x8000;
+
+// Virtual keys (`S3PluginFrame::keys`).
+pub const VK_RETURN: u8 = 0x0D;
+pub const VK_SHIFT: u8 = 0x10;
+pub const VK_CONTROL: u8 = 0x11;
+pub const VK_SPACE: u8 = 0x20;
+pub const VK_LEFT: u8 = 0x25;
+pub const VK_UP: u8 = 0x26;
+pub const VK_RIGHT: u8 = 0x27;
+pub const VK_DOWN: u8 = 0x28;
+pub const VK_A: u8 = 0x41;
+pub const VK_C: u8 = 0x43;
+pub const VK_D: u8 = 0x44;
+pub const VK_E: u8 = 0x45;
+pub const VK_F: u8 = 0x46;
+pub const VK_Q: u8 = 0x51;
+pub const VK_S: u8 = 0x53;
+pub const VK_W: u8 = 0x57;
+pub const VK_F5: u8 = 0x74;
+pub const VK_F6: u8 = 0x75;
+pub const VK_F7: u8 = 0x76;
+pub const VK_F8: u8 = 0x77;
+
+/// Normalize tiny values and negative zero so log coordinates never print `-0.00`.
+#[inline]
+fn nz(v: f32) -> f32 {
+    if v.abs() < 0.005 {
+        0.0
+    } else {
+        v
+    }
+}
+
+/// Which car model is in use (settings row "car": Octane / Dominus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarChoice {
+    Octane,
+    Dominus,
+}
+
+impl CarChoice {
+    pub const ALL: [CarChoice; 2] = [CarChoice::Octane, CarChoice::Dominus];
+
+    pub fn from_index(i: usize) -> Self {
+        match i {
+            1 => CarChoice::Dominus,
+            _ => CarChoice::Octane,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            CarChoice::Octane => 0,
+            CarChoice::Dominus => 1,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            CarChoice::Octane => CarChoice::Dominus,
+            CarChoice::Dominus => CarChoice::Octane,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CarChoice::Octane => "Octane",
+            CarChoice::Dominus => "Dominus",
+        }
+    }
+
+    pub fn hitbox(self) -> CarHitbox {
+        match self {
+            CarChoice::Octane => CarHitbox::OCTANE,
+            CarChoice::Dominus => CarHitbox::DOMINUS,
+        }
+    }
+}
+
+/// Plugin settings (rows on Game Settings > Mods > Rocket League Mechanics), as indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    pub car: usize,
+    pub start_boost: usize,
+    pub camera: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { car: 0, start_boost: 0, camera: 1 }
+    }
+}
+
+/// One frame as handed to the plugin (safe decode of `S3PluginFrame`).
+#[derive(Debug, Clone)]
+pub struct FrameInput {
+    pub scene: u32,
+    pub enabled: bool,
+    pub allowed: bool,
+    pub held: bool,
+    pub hidden: bool,
+    pub seconds: f64,
+    pub pad_connected: bool,
+    pub buttons: u16,
+    pub left_trigger: u8,
+    pub right_trigger: u8,
+    pub lx: i16,
+    pub ly: i16,
+    pub rx: i16,
+    pub ry: i16,
+    pub keys: [u8; 256],
+    pub player: [f32; 3],
+    pub camera: [f32; 3],
+    pub camera_forward: [f32; 3],
+    pub aspect: f32,
+}
+
+impl Default for FrameInput {
+    fn default() -> Self {
+        Self {
+            scene: 0,
+            enabled: true,
+            allowed: true,
+            held: false,
+            hidden: false,
+            seconds: 1.0 / 60.0,
+            pad_connected: false,
+            buttons: 0,
+            left_trigger: 0,
+            right_trigger: 0,
+            lx: 0,
+            ly: 0,
+            rx: 0,
+            ry: 0,
+            keys: [0; 256],
+            player: [0.0; 3],
+            camera: [0.0; 3],
+            camera_forward: [0.0, 0.0, 1.0],
+            aspect: 16.0 / 9.0,
+        }
+    }
+}
+
+impl FrameInput {
+    pub fn key(&self, vk: u8) -> bool {
+        self.keys[(vk & 0xff) as usize] != 0
+    }
+
+    pub fn set_key(&mut self, vk: u8, down: bool) {
+        self.keys[(vk & 0xff) as usize] = down as u8;
+    }
+}
+
+/// Where the game should put the skater (game coordinates: metres, +Y up).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    pub at: [f32; 3],
+    pub forward: [f32; 3],
+}
+
+/// What the plugin wants the game to do this frame.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Output {
+    pub possess: bool,
+    pub eye: [f32; 3],
+    pub forward: [f32; 3],
+    pub fov_y_degrees: f32,
+    pub focus: [f32; 3],
+    pub place: Option<Placement>,
+    pub hud: String,
+    pub capture_mouse: bool,
+    pub crosshair: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Skater,
+    Car,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TestKind {
+    /// Spawn, enter, throttle + boost, jump + dodge, report, exit.
+    Drive,
+    /// Spawn car + ball, drive into the ball, report ball speed, exit.
+    Ball,
+    /// Spawn car, enter, wait, exit (placement check).
+    Spawn,
+}
+
+/// Test script helper for hidden runs (`SKATE3_PLUGIN_TEST="drive|ball|spawn"`).
+#[derive(Debug, Clone, Default)]
+struct TestState {
+    kind: Option<TestKind>,
+    announced: bool,
+    spawned_car: bool,
+    entered: bool,
+    spawned_ball: bool,
+    exited: bool,
+    next_report: f64,
+}
+
+/// The whole plugin state (one instance per game process).
+pub struct Game {
+    cfg: MechanicsConfig,
+    settings: Settings,
+    car_kind: CarChoice,
+    mode: Mode,
+    car: Option<CarState>,
+    ball: Option<BallState>,
+    hit_tracker: BallHitTracker,
+    scene: u32,
+    accumulator: f64,
+    tick: u64,
+    clock: f64,
+    /// Camera interpolation: state before the last tick and after it.
+    prev_car: (Vec3, Quat),
+    cur_car: (Vec3, Quat),
+    /// Last grounded car pose (fall recovery) and airtime.
+    last_ground: (Vec3, Quat),
+    air_time: f32,
+    /// Last place the hidden skater was put, and when (streaming follow).
+    last_place: Vec3,
+    last_place_time: f64,
+    /// Input edges.
+    prev_buttons: u16,
+    prev_keys: [u8; 256],
+    /// Test script.
+    test: TestState,
+    test_controls: Option<CarControls>,
+    exit_requested: bool,
+}
+
+impl Game {
+    /// New plugin instance. `test` is the `SKATE3_PLUGIN_TEST` string (empty for normal play).
+    pub fn new(test: &str) -> Self {
+        let kind = match test.split_whitespace().next() {
+            Some("drive") => Some(TestKind::Drive),
+            Some("ball") => Some(TestKind::Ball),
+            Some("spawn") => Some(TestKind::Spawn),
+            _ => None,
+        };
+        let settings = Settings::default();
+        let car_kind = CarChoice::from_index(settings.car);
+        Self {
+            cfg: MechanicsConfig::default(),
+            settings,
+            car_kind,
+            mode: Mode::Skater,
+            car: None,
+            ball: None,
+            hit_tracker: BallHitTracker::default(),
+            scene: u32::MAX,
+            accumulator: 0.0,
+            tick: 0,
+            clock: 0.0,
+            prev_car: (Vec3::ZERO, Quat::IDENTITY),
+            cur_car: (Vec3::ZERO, Quat::IDENTITY),
+            last_ground: (Vec3::ZERO, Quat::IDENTITY),
+            air_time: 0.0,
+            last_place: Vec3::ZERO,
+            last_place_time: 0.0,
+            prev_buttons: 0,
+            prev_keys: [0; 256],
+            test: TestState { kind, next_report: 0.5, ..Default::default() },
+            test_controls: None,
+            exit_requested: false,
+        }
+    }
+
+    /// The spawned car, if any (core units, +Z up).
+    pub fn car(&self) -> Option<&CarState> {
+        self.car.as_ref()
+    }
+
+    /// The spawned ball, if any (core units, +Z up).
+    pub fn ball(&self) -> Option<&BallState> {
+        self.ball.as_ref()
+    }
+
+    /// Whether the plugin currently has the player (car mode).
+    pub fn in_car(&self) -> bool {
+        self.mode == Mode::Car
+    }
+
+    /// The currently selected car model.
+    pub fn car_choice(&self) -> CarChoice {
+        self.car_kind
+    }
+
+    /// Settings change (`set_setting` from the game): "car", "start_boost" ("100"/"33"), "camera".
+    pub fn set_setting(&mut self, key: &str, index: u32) {
+        match key {
+            "car" => {
+                self.settings.car = (index as usize).min(CarChoice::ALL.len() - 1);
+                self.car_kind = CarChoice::from_index(self.settings.car);
+            }
+            "start_boost" => self.settings.start_boost = (index as usize).min(1),
+            "camera" => self.settings.camera = (index as usize).min(2),
+            _ => {}
+        }
+    }
+
+    /// Boost given to the car when entering or spawning it.
+    fn start_boost(&self) -> f32 {
+        match self.settings.start_boost {
+            0 => 100.0,
+            _ => BOOST_SPAWN_AMOUNT,
+        }
+    }
+
+    /// Camera profile: (back uu, height uu, look-at height uu, vertical FOV degrees).
+    fn camera_profile(&self) -> (f32, f32, f32, f32) {
+        match self.settings.camera {
+            0 => (480.0, 190.0, 70.0, 82.0),
+            2 => (820.0, 320.0, 100.0, 76.0),
+            _ => (620.0, 250.0, 90.0, 80.0),
+        }
+    }
+
+    fn say(&self, host: &dyn Host, line: impl AsRef<str>) {
+        host.log(line.as_ref());
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Frame entry point
+    // ---------------------------------------------------------------------------------------------
+
+    /// Run one game frame.
+    pub fn frame(&mut self, host: &dyn Host, frame: &FrameInput, out: &mut Output) {
+        *out = Output::default();
+
+        if frame.scene != self.scene {
+            self.reset_scene(host, frame.scene);
+        }
+        if !self.test.announced && self.test.kind.is_some() {
+            self.test.announced = true;
+            self.say(host, format!("test script {:?} active", self.test.kind.unwrap()));
+        }
+
+        let want = frame.enabled && frame.allowed;
+        if !want {
+            if self.mode == Mode::Car {
+                self.exit_car(host, out, true);
+            }
+            self.test_controls = None;
+            self.update_edges(frame);
+            return;
+        }
+
+        if !frame.held {
+            self.clock += frame.seconds.max(0.0);
+        }
+
+        // Hidden-run test script: synthesises the session with the same functions the input uses.
+        if frame.hidden && self.test.kind.is_some() {
+            self.run_test(host, frame);
+        }
+
+        let was_in_car = self.mode == Mode::Car;
+        if self.mode == Mode::Skater && !frame.held {
+            self.handle_skater_input(host, frame);
+            if self.mode == Mode::Skater && self.ball.is_some() {
+                // Keep the ball live while the player is back on the skater (it keeps rolling
+                // and bouncing on the map); the car stays parked.
+                self.step_free_ball(host, frame.seconds);
+            }
+        }
+
+        // Only run the in-car controls when the frame began in the car, so the press that enters
+        // the car cannot also trigger the exit action on the same frame.
+        if was_in_car && self.mode == Mode::Car && !frame.held {
+            if self.exit_requested || self.exit_pressed(frame) {
+                self.exit_requested = false;
+                self.test.exited = true;
+                self.exit_car(host, out, true);
+            } else {
+                if self.reset_ball_pressed(frame) {
+                    self.spawn_ball(host, frame);
+                }
+                if self.recover_pressed(frame) {
+                    self.recover_car(host, "manual recover");
+                }
+                let controls = match self.test_controls.take() {
+                    Some(c) => c,
+                    None => self.read_controls(frame),
+                };
+                self.step_car_mode(host, frame, &controls);
+            }
+        }
+
+        if self.mode == Mode::Car {
+            self.fill_car_output(host, frame, out);
+        }
+        self.update_edges(frame);
+    }
+
+    fn update_edges(&mut self, frame: &FrameInput) {
+        self.prev_buttons = frame.buttons;
+        self.prev_keys = frame.keys;
+    }
+
+    fn reset_scene(&mut self, host: &dyn Host, scene: u32) {
+        let had_car = self.car.is_some() || self.ball.is_some();
+        self.scene = scene;
+        self.mode = Mode::Skater;
+        self.car = None;
+        self.ball = None;
+        self.hit_tracker = BallHitTracker::default();
+        self.accumulator = 0.0;
+        self.tick = 0;
+        self.air_time = 0.0;
+        self.test = TestState { kind: self.test.kind, next_report: self.clock + 0.5, ..Default::default() };
+        self.test_controls = None;
+        self.exit_requested = false;
+        if had_car || scene != u32::MAX {
+            self.say(host, format!("scene {scene}: car and ball cleared"));
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Input helpers
+    // ---------------------------------------------------------------------------------------------
+
+    fn btn_pressed(&self, frame: &FrameInput, mask: u16) -> bool {
+        (frame.buttons & mask) != 0 && (self.prev_buttons & mask) == 0
+    }
+
+    fn key_pressed(&self, frame: &FrameInput, vk: u8) -> bool {
+        frame.key(vk) && self.prev_keys[(vk & 0xff) as usize] == 0
+    }
+
+    fn enter_pressed(&self, frame: &FrameInput) -> bool {
+        self.btn_pressed(frame, PAD_Y) || self.key_pressed(frame, VK_F) || self.key_pressed(frame, VK_RETURN)
+    }
+
+    fn exit_pressed(&self, frame: &FrameInput) -> bool {
+        self.enter_pressed(frame)
+    }
+
+    fn reset_ball_pressed(&self, frame: &FrameInput) -> bool {
+        self.btn_pressed(frame, PAD_DPAD_DOWN) || self.key_pressed(frame, VK_F6)
+    }
+
+    fn recover_pressed(&self, frame: &FrameInput) -> bool {
+        self.btn_pressed(frame, PAD_DPAD_UP) || self.key_pressed(frame, VK_F8)
+    }
+
+    fn stick(v: i16, dead: f32) -> f32 {
+        let x = (v as f32 / 32767.0).clamp(-1.0, 1.0);
+        let m = x.abs();
+        if m <= dead {
+            0.0
+        } else {
+            ((m - dead) / (1.0 - dead)).copysign(x)
+        }
+    }
+
+    /// Map pad + keyboard to the core's [`CarControls`] while driving.
+    fn read_controls(&self, frame: &FrameInput) -> CarControls {
+        let pad = frame.pad_connected;
+        let mut c = CarControls::default();
+
+        // Steer: A/D or left stick X.
+        c.steer = if frame.key(VK_A) {
+            -1.0
+        } else if frame.key(VK_D) {
+            1.0
+        } else if pad {
+            Self::stick(frame.lx, 0.15)
+        } else {
+            0.0
+        };
+
+        // Throttle / reverse: W/S, triggers, or left stick Y (up = forward).
+        let mut throttle = 0.0;
+        if frame.key(VK_W) {
+            throttle += 1.0;
+        }
+        if frame.key(VK_S) {
+            throttle -= 1.0;
+        }
+        if pad {
+            throttle += frame.right_trigger as f32 / 255.0;
+            throttle -= frame.left_trigger as f32 / 255.0;
+            throttle += Self::stick(frame.ly, 0.12);
+        }
+        c.throttle = throttle.clamp(-1.0, 1.0);
+
+        // Jump: A / Space.
+        c.jump = frame.key(VK_SPACE) || (pad && (frame.buttons & PAD_A) != 0);
+        // Boost: Shift / X / RB.
+        c.boost = frame.key(VK_SHIFT) || (pad && (frame.buttons & (PAD_X | PAD_RB)) != 0);
+        // Handbrake / powerslide: C / Ctrl / B.
+        c.handbrake = frame.key(VK_C) || frame.key(VK_CONTROL) || (pad && (frame.buttons & PAD_B) != 0);
+
+        // Air control: keyboard arrows (pitch up/down, yaw right/left) and Q/E (roll left/right).
+        // (Enter/exit is F / Y, so E stays free for roll right.)
+        c.pitch = if frame.key(VK_UP) {
+            1.0
+        } else if frame.key(VK_DOWN) {
+            -1.0
+        } else {
+            0.0
+        };
+        c.yaw = if frame.key(VK_RIGHT) {
+            1.0
+        } else if frame.key(VK_LEFT) {
+            -1.0
+        } else {
+            0.0
+        };
+        c.roll = if frame.key(VK_Q) {
+            1.0
+        } else if frame.key(VK_E) {
+            -1.0
+        } else {
+            0.0
+        };
+        if pad {
+            let rx = Self::stick(frame.rx, 0.15);
+            let ry = Self::stick(frame.ry, 0.15);
+            if ry != 0.0 {
+                c.pitch = ry;
+            }
+            if rx != 0.0 {
+                c.yaw = rx;
+            }
+            // D-pad left / right roll the car in the air (keyboard Q / E).
+            if (frame.buttons & PAD_DPAD_LEFT) != 0 {
+                c.roll += 1.0;
+            }
+            if (frame.buttons & PAD_DPAD_RIGHT) != 0 {
+                c.roll -= 1.0;
+            }
+            let _ = PAD_LB;
+        }
+        c
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Skater mode actions
+    // ---------------------------------------------------------------------------------------------
+
+    fn handle_skater_input(&mut self, host: &dyn Host, frame: &FrameInput) {
+        if self.btn_pressed(frame, PAD_DPAD_UP) || self.key_pressed(frame, VK_F5) {
+            self.spawn_car(host, frame);
+        }
+        if self.btn_pressed(frame, PAD_DPAD_DOWN) || self.key_pressed(frame, VK_F6) {
+            self.spawn_ball(host, frame);
+        }
+        if self.btn_pressed(frame, PAD_DPAD_LEFT) || self.btn_pressed(frame, PAD_DPAD_RIGHT) || self.key_pressed(frame, VK_F7) {
+            self.car_kind = self.car_kind.next();
+            self.say(host, format!("car model: {}", self.car_kind.name()));
+        }
+        if self.enter_pressed(frame) && self.car.is_some() {
+            if self.player_near_car(frame) {
+                self.enter_car(host);
+            } else {
+                let dist = self.player_car_distance(frame);
+                self.say(host, format!("walk closer to the {} to enter ({:.2} m away)", self.car_kind.name(), dist * 0.01));
+            }
+        }
+    }
+
+    fn player_pos_core(&self, frame: &FrameInput) -> Vec3 {
+        Units::STOCK.pos_from_engine_yup(frame.player)
+    }
+
+    fn player_car_distance(&self, frame: &FrameInput) -> f32 {
+        match &self.car {
+            Some(car) => {
+                let hitbox = self.car_kind.hitbox();
+                hitbox.signed_distance(car.pos, car.rot, self.player_pos_core(frame)).max(0.0)
+            }
+            None => f32::INFINITY,
+        }
+    }
+
+    fn player_near_car(&self, frame: &FrameInput) -> bool {
+        self.car.is_some() && self.player_car_distance(frame) <= ENTER_RANGE_UU
+    }
+
+    fn horizontal_dir(v: [f32; 3], fallback: [f32; 3]) -> Vec3 {
+        let d = Vec3::new(v[0], 0.0, v[2]);
+        if d.length_squared() > 1e-6 {
+            d.normalize()
+        } else {
+            Vec3::new(fallback[0], 0.0, fallback[2]).normalize()
+        }
+    }
+
+    /// Spawn (or move) the car on walkable ground ahead of the skater.
+    fn spawn_car(&mut self, host: &dyn Host, frame: &FrameInput) -> bool {
+        let units = Units::STOCK;
+        let player = Vec3::from_array(frame.player);
+        let fwd = Self::horizontal_dir(frame.camera_forward, [0.0, 0.0, 1.0]);
+        let spot = player + fwd * SPAWN_CAR_AHEAD_M;
+        let (pos_game, grounded) = match ground_below(host, spot.x, spot.y, spot.z, 2.5, 3.5, 0.12) {
+            Some((point, _normal)) => (point, true),
+            None => (Vec3::new(spot.x, player.y + 0.5, spot.z), false),
+        };
+        let pos = units.pos_from_engine_yup(pos_game.to_array());
+        let forward_core = units.dir_from_engine_yup(fwd.to_array());
+        let yaw = forward_core.y.atan2(forward_core.x);
+        let rot = Quat::from_rotation_z(yaw);
+        let boost = BoostState::with_amount(self.start_boost());
+        self.car = Some(CarState { pos, rot, is_on_ground: grounded, boost, ..Default::default() });
+        self.hit_tracker = BallHitTracker::default();
+        self.say(
+            host,
+            format!(
+                "spawned {} at ({:.2}, {:.2}, {:.2}) m, yaw {:.0} deg{}",
+                self.car_kind.name(),
+                nz(pos_game.x),
+                nz(pos_game.y),
+                nz(pos_game.z),
+                yaw.to_degrees(),
+                if grounded { "" } else { " (in the air)" }
+            ),
+        );
+        true
+    }
+
+    /// Spawn or reset the ball on the ground ahead of the skater (or car).
+    fn spawn_ball(&mut self, host: &dyn Host, frame: &FrameInput) -> bool {
+        let units = Units::STOCK;
+        let radius_m = units.meters(self.cfg.ball.radius);
+        let adapter = WorldAdapter::new(host);
+        let anchor = if self.mode == Mode::Car {
+            match &self.car {
+                Some(car) => {
+                    let mut f = car.rot * Vec3::X;
+                    f.z = 0.0;
+                    let f = if f.length_squared() > 1e-4 { f.normalize() } else { Vec3::X };
+                    Vec3::from_array(adapter.to_game(car.pos + f * (SPAWN_BALL_AHEAD_M * 100.0)))
+                }
+                None => Vec3::from_array(frame.player) + Self::horizontal_dir(frame.camera_forward, [0.0, 0.0, 1.0]) * SPAWN_BALL_AHEAD_M,
+            }
+        } else {
+            Vec3::from_array(frame.player) + Self::horizontal_dir(frame.camera_forward, [0.0, 0.0, 1.0]) * SPAWN_BALL_AHEAD_M
+        };
+        let center = match ground_below(host, anchor.x, anchor.y, anchor.z, 3.0, 4.0, radius_m.max(0.2)) {
+            Some((point, normal)) => point + normal * radius_m,
+            None => anchor + Vec3::Y * (radius_m + 0.4),
+        };
+        let pos = units.pos_from_engine_yup(center.to_array());
+        self.ball = Some(BallState { pos, vel: Vec3::ZERO, ang_vel: Vec3::ZERO });
+        self.say(host, format!("spawned ball at ({:.2}, {:.2}, {:.2}) m", nz(center.x), nz(center.y), nz(center.z)));
+        true
+    }
+
+    /// Enter the car: instant, no animation. The car stays where it is.
+    fn enter_car(&mut self, host: &dyn Host) -> bool {
+        let Some(car) = self.car.as_ref() else { return false };
+        let fresh = CarState {
+            pos: car.pos,
+            rot: car.rot,
+            is_on_ground: true,
+            boost: BoostState::with_amount(self.start_boost()),
+            ..Default::default()
+        };
+        let pos = fresh.pos;
+        let rot = fresh.rot;
+        self.car = Some(fresh);
+        self.mode = Mode::Car;
+        self.accumulator = 0.0;
+        self.air_time = 0.0;
+        self.hit_tracker = BallHitTracker::default();
+        self.prev_car = (pos, rot);
+        self.cur_car = (pos, rot);
+        self.last_ground = (pos, rot);
+        self.last_place = pos;
+        self.last_place_time = self.clock;
+        self.test_controls = None;
+        let g = Units::STOCK.pos_to_engine_yup(pos);
+        self.say(
+            host,
+            format!(
+                "entered the {} at ({:.2}, {:.2}, {:.2}) m (hitbox {:.2} x {:.2} x {:.2} uu)",
+                self.car_kind.name(),
+                nz(g[0]),
+                nz(g[1]),
+                nz(g[2]),
+                self.car_kind.hitbox().length,
+                self.car_kind.hitbox().width,
+                self.car_kind.hitbox().height
+            ),
+        );
+        true
+    }
+
+    /// Leave the car: put the skater on foot next to it (if `place`), park the car, hand back.
+    fn exit_car(&mut self, host: &dyn Host, out: &mut Output, place: bool) {
+        if self.mode != Mode::Car {
+            return;
+        }
+        if let Some(car) = &self.car {
+            let (at, forward) = self.exit_spot(host, car.pos, car.rot);
+            if place {
+                out.place = Some(Placement { at, forward });
+            }
+            let g = Units::STOCK.pos_to_engine_yup(car.pos);
+            self.say(
+                host,
+                format!(
+                    "left the {} at ({:.2}, {:.2}, {:.2}) m (speed {:.0} uu/s)",
+                    self.car_kind.name(),
+                    nz(g[0]),
+                    nz(g[1]),
+                    nz(g[2]),
+                    car.vel.length()
+                ),
+            );
+        }
+        self.mode = Mode::Skater;
+        self.accumulator = 0.0;
+        self.test_controls = None;
+        // Park the car where it was left (no unattended rolling / frozen airborne drift).
+        if let Some(car) = self.car.as_mut() {
+            car.vel = Vec3::ZERO;
+            car.ang_vel = Vec3::ZERO;
+            car.is_supersonic = false;
+            car.supersonic_time = 0.0;
+            car.handbrake_val = 0.0;
+        }
+    }
+
+    /// Advance only the ball (skater mode): fixed 120 Hz ticks against the host world.
+    fn step_free_ball(&mut self, host: &dyn Host, seconds: f64) {
+        let dt = self.cfg.tick_dt();
+        self.accumulator += seconds.clamp(0.0, 0.5);
+        let adapter = WorldAdapter::new(host);
+        let Some(mut ball) = self.ball.take() else { return };
+        let mut ticks = 0;
+        while self.accumulator >= dt as f64 && ticks < MAX_TICKS_PER_FRAME {
+            self.accumulator -= dt as f64;
+            ticks += 1;
+            self.tick += 1;
+            step_ball_with(&mut ball, &self.cfg, &adapter, dt);
+        }
+        if self.accumulator >= dt as f64 {
+            self.accumulator %= dt as f64;
+        }
+        self.ball = Some(ball);
+    }
+
+    /// Place the skater beside the car (left, right, behind), falling back to the car's spot.
+    fn exit_spot(&self, host: &dyn Host, car_pos: Vec3, car_rot: Quat) -> ([f32; 3], [f32; 3]) {
+        let hitbox = self.car_kind.hitbox();
+        let adapter = WorldAdapter::new(host);
+        let mut fwd_core = car_rot * Vec3::X;
+        fwd_core.z = 0.0;
+        let fwd_core = if fwd_core.length_squared() > 1e-4 { fwd_core.normalize() } else { Vec3::X };
+        let mut forward = adapter.dir_to_game(fwd_core);
+        let fl = (forward[0] * forward[0] + forward[2] * forward[2]).sqrt();
+        if fl > 1e-4 {
+            forward = [forward[0] / fl, 0.0, forward[2] / fl];
+        } else {
+            forward = [0.0, 0.0, 1.0];
+        }
+        let car_g = adapter.to_game(car_pos);
+        let side = hitbox.width * 0.5 + 160.0;
+        let back = hitbox.length * 0.5 + 170.0;
+        let candidates = [
+            Vec3::new(0.0, side, 0.0),
+            Vec3::new(0.0, -side, 0.0),
+            Vec3::new(-back, 0.0, 0.0),
+            Vec3::new(0.0, side * 1.6, 0.0),
+            Vec3::new(0.0, -side * 1.6, 0.0),
+        ];
+        for off in candidates {
+            let p = adapter.to_game(car_pos + car_rot * off);
+            // Sweep a body-radius sphere down from 2 m above the car origin; the first hit must
+            // be walkable ground (a wall or ceiling in the way rejects the spot).
+            if let Some((point, _normal)) = ground_below(host, p[0], car_g[1], p[2], 2.0, 8.0, 0.28) {
+                return ([point.x, point.y + 0.01, point.z], forward);
+            }
+        }
+        (car_g, forward)
+    }
+
+    /// Reset the car upright on the ground below it (keeps boost, yaw and model).
+    fn recover_car(&mut self, host: &dyn Host, why: &str) {
+        let Some(car) = self.car.as_ref() else { return };
+        let yaw = Self::flat_yaw(car.rot);
+        let g = Units::STOCK.pos_to_engine_yup(car.pos);
+        let boost = car.boost.amount;
+        if let Some((point, _normal)) = ground_below(host, g[0], g[1], g[2], 3.0, 8.0, 0.12) {
+            let pos = Units::STOCK.pos_from_engine_yup([point.x, point.y, point.z]);
+            let rot = Quat::from_rotation_z(yaw);
+            self.car = Some(CarState { pos, rot, is_on_ground: true, boost: BoostState::with_amount(boost), ..Default::default() });
+            self.accumulator = 0.0;
+            self.air_time = 0.0;
+            self.cur_car = (pos, rot);
+            self.prev_car = (pos, rot);
+            self.last_ground = (pos, rot);
+            self.say(
+                host,
+                format!(
+                    "recovered the {} above ({:.2}, {:.2}, {:.2}) m ({})",
+                    self.car_kind.name(),
+                    nz(point.x),
+                    nz(point.y),
+                    nz(point.z),
+                    why
+                ),
+            );
+        } else if why != "manual recover" {
+            // No ground below: restore the last grounded pose.
+            let (pos, rot) = self.last_ground;
+            let rot = Quat::from_rotation_z(Self::flat_yaw(rot));
+            self.car = Some(CarState { pos, rot, is_on_ground: true, boost: BoostState::with_amount(boost), ..Default::default() });
+            self.accumulator = 0.0;
+            self.air_time = 0.0;
+            self.cur_car = (pos, rot);
+            self.prev_car = (pos, rot);
+            let g = Units::STOCK.pos_to_engine_yup(pos);
+            self.say(
+                host,
+                format!(
+                    "recovered the {} to last ground ({:.2}, {:.2}, {:.2}) m ({})",
+                    self.car_kind.name(),
+                    nz(g[0]),
+                    nz(g[1]),
+                    nz(g[2]),
+                    why
+                ),
+            );
+        }
+    }
+
+    fn flat_yaw(rot: Quat) -> f32 {
+        let f = rot * Vec3::X;
+        if f.x.hypot(f.y) > 0.2 {
+            f.y.atan2(f.x)
+        } else {
+            let r = rot * Vec3::Y;
+            (-r.x).atan2(r.y)
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Car mode simulation
+    // ---------------------------------------------------------------------------------------------
+
+    fn step_car_mode(&mut self, host: &dyn Host, frame: &FrameInput, controls: &CarControls) {
+        let dt = self.cfg.tick_dt();
+        let seconds = frame.seconds.clamp(0.0, 0.5);
+        self.accumulator += seconds;
+        let adapter = WorldAdapter::new(host);
+        let hitbox = self.car_kind.hitbox();
+        let mut ticks = 0;
+        while self.accumulator >= dt as f64 && ticks < MAX_TICKS_PER_FRAME {
+            self.accumulator -= dt as f64;
+            ticks += 1;
+            self.tick += 1;
+            self.simulate_tick(&adapter, controls, dt, &hitbox);
+        }
+        if self.accumulator >= dt as f64 {
+            self.accumulator %= dt as f64; // far behind (hitch): drop the excess
+        }
+    }
+
+    fn simulate_tick(&mut self, adapter: &WorldAdapter, controls: &CarControls, dt: f32, hitbox: &CarHitbox) {
+        let Some(mut car) = self.car.take() else { return };
+        let start_pos = car.pos;
+        let start_rot = car.rot;
+
+        // Rocket League's default free air roll: powerslide + steer while airborne rolls the car.
+        let mut tick_controls = *controls;
+        if !car.is_on_ground && tick_controls.handbrake && tick_controls.roll == 0.0 && tick_controls.steer != 0.0 {
+            tick_controls.roll = -tick_controls.steer;
+        }
+
+        // --- car ---
+        step_car_with(&mut car, &tick_controls, &self.cfg, adapter, dt);
+
+        // --- car vs world walls / obstacles (hitbox corner sweeps) ---
+        self.resolve_car_hull(adapter, &mut car, start_pos, start_rot, hitbox);
+
+        // --- ball ---
+        if let Some(mut ball) = self.ball.take() {
+            step_ball_with(&mut ball, &self.cfg, adapter, dt);
+            // --- ball vs car hitbox (with RocketSim's extra hit impulse) ---
+            let tick = self.tick;
+            let hit = collide_car_ball(&mut car, &mut ball, hitbox, &self.cfg, &mut self.hit_tracker, tick);
+            if let Some(h) = hit {
+                if let Some(extra) = h.extra_hit_vel {
+                    if extra.length() > 50.0 {
+                        let bg = adapter.to_game(ball.pos);
+                        self.say(
+                            adapter.host,
+                            format!(
+                                "ball hit by {}: extra impulse ({:.0}, {:.0}, {:.0}) uu/s, ball speed {:.0} uu/s at ({:.2}, {:.2}, {:.2}) m",
+                                self.car_kind.name(),
+                                nz(extra.x),
+                                nz(extra.y),
+                                nz(extra.z),
+                                ball.vel.length(),
+                                nz(bg[0]),
+                                nz(bg[1]),
+                                nz(bg[2])
+                            ),
+                        );
+                    }
+                }
+            }
+            self.ball = Some(ball);
+        }
+
+        // --- ground bookkeeping, fall recovery ---
+        if car.is_on_ground {
+            self.last_ground = (car.pos, car.rot);
+            self.air_time = 0.0;
+        } else {
+            self.air_time += dt;
+            let below_hard = car.pos.z < self.last_ground.0.z - FALL_HARD_DROP_UU;
+            let below_soft_too_long = self.air_time > FALL_AIR_LIMIT_S && car.pos.z < self.last_ground.0.z - FALL_SOFT_DROP_UU;
+            if below_hard || below_soft_too_long {
+                self.car = Some(car);
+                self.recover_car(adapter.host, if below_hard { "fell out of the world" } else { "long fall" });
+                if let Some(c) = self.car.as_ref() {
+                    self.prev_car = (c.pos, c.rot);
+                    self.cur_car = (c.pos, c.rot);
+                }
+                return;
+            }
+        }
+
+        self.prev_car = self.cur_car;
+        self.cur_car = (car.pos, car.rot);
+        self.car = Some(car);
+    }
+
+    /// Sweep the hitbox's 8 corners along the car's displacement and stop the car at the first
+    /// wall / prop / ceiling contact (floors are handled by the core's ground probe).
+    fn resolve_car_hull(&self, adapter: &WorldAdapter, car: &mut CarState, prev_pos: Vec3, prev_rot: Quat, hitbox: &CarHitbox) {
+        let delta = car.pos - prev_pos;
+        let dist = delta.length();
+        if dist < 1e-4 {
+            return;
+        }
+        let dir = delta / dist;
+        let mut best: Option<(f32, Vec3)> = None;
+        for local in hitbox.local_corners() {
+            let p0 = prev_pos + prev_rot * local;
+            let Some(hit) = adapter.raycast(p0, dir, dist + 0.05) else { continue };
+            // Floors, ramps and shallow slopes belong to the core ground model.
+            if hit.normal.z > 0.5 {
+                continue;
+            }
+            let f = (hit.distance / dist).clamp(0.0, 1.0);
+            if best.map_or(true, |(bf, _)| f < bf) {
+                best = Some((f, hit.normal));
+            }
+        }
+        if let Some((f, n)) = best {
+            car.pos = prev_pos + delta * f;
+            let vn = car.vel.dot(n);
+            if vn < 0.0 {
+                car.vel -= n * vn;
+            }
+        }
+    }
+
+    /// Chase camera + HUD + skater-streaming follow for the current frame.
+    fn fill_car_output(&mut self, _host: &dyn Host, frame: &FrameInput, out: &mut Output) {
+        let Some(car) = self.car.as_ref() else { return };
+        let units = Units::STOCK;
+        let dt = self.cfg.tick_dt() as f64;
+        let alpha = (self.accumulator / dt).clamp(0.0, 1.0) as f32;
+        let pos = self.prev_car.0.lerp(self.cur_car.0, alpha);
+        let rot = self.prev_car.1.slerp(self.cur_car.1, alpha);
+
+        let (back, height, look, fov) = self.camera_profile();
+        let mut horiz = rot * Vec3::X;
+        horiz.z = 0.0;
+        let horiz = if horiz.length_squared() > 1e-4 { horiz.normalize() } else { Vec3::X };
+        let eye_core = pos + Vec3::Z * height - horiz * back;
+        let target_core = pos + Vec3::Z * look + horiz * 150.0;
+        let eye_g = units.pos_to_engine_yup(eye_core);
+        let target_g = units.pos_to_engine_yup(target_core);
+        let fwd_g = (Vec3::from_array(target_g) - Vec3::from_array(eye_g)).normalize_or_zero();
+
+        out.possess = true;
+        out.eye = eye_g;
+        out.forward = fwd_g.to_array();
+        out.fov_y_degrees = fov;
+        out.focus = units.pos_to_engine_yup(pos);
+        out.capture_mouse = false;
+        out.crosshair = false;
+
+        // HUD line (<= 63 bytes after the C copy).
+        let speed = car.vel.length();
+        let name = self.car_kind.name();
+        let boost = car.boost.amount.round() as i32;
+        let mut hud = format!("{}  {:.0} uu/s ({:.1} m/s)  Boost {}%", name, speed, units.meters_per_second(speed), boost);
+        if car.is_supersonic {
+            hud.push_str("  SUPERSONIC");
+        }
+        if hud.len() > 63 {
+            let mut cut = 63;
+            while !hud.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            hud.truncate(cut);
+        }
+        out.hud = hud;
+
+        // Hidden skater follows on the ground so the world streams around the car (like bhop).
+        if out.place.is_none() && !frame.held && car.is_on_ground {
+            let d = car.pos - self.last_place;
+            let dist2 = d.x * d.x + d.y * d.y;
+            if dist2 > FOLLOW_DISTANCE_UU * FOLLOW_DISTANCE_UU && self.clock - self.last_place_time >= FOLLOW_INTERVAL_S {
+                let at = units.pos_to_engine_yup(car.pos);
+                let mut f = units.dir_to_engine_yup(horiz);
+                let fl = (f[0] * f[0] + f[2] * f[2]).sqrt();
+                if fl > 1e-4 {
+                    f = [f[0] / fl, 0.0, f[2] / fl];
+                } else {
+                    f = [0.0, 0.0, 1.0];
+                }
+                out.place = Some(Placement { at, forward: f });
+                self.last_place = car.pos;
+                self.last_place_time = self.clock;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Hidden-run test script
+    // ---------------------------------------------------------------------------------------------
+
+    fn run_test(&mut self, host: &dyn Host, frame: &FrameInput) {
+        let Some(kind) = self.test.kind else { return };
+        let t = self.clock;
+        if !self.test.spawned_car && t >= 0.2 {
+            self.spawn_car(host, frame);
+            self.test.spawned_car = true;
+        }
+        if self.mode == Mode::Skater && self.car.is_some() && self.test.spawned_car && !self.test.entered && t >= 0.5 {
+            self.test.entered = self.enter_car(host);
+        }
+        if self.mode == Mode::Car {
+            match kind {
+                TestKind::Drive => {
+                    let jump = (1.5..1.66).contains(&t) || (2.2..2.32).contains(&t);
+                    let mut c = CarControls { throttle: 1.0, boost: true, jump, ..Default::default() };
+                    if (2.2..2.32).contains(&t) {
+                        c.pitch = -1.0; // second jump with direction = forward dodge
+                    }
+                    self.test_controls = Some(c);
+                    if t >= 6.0 && !self.test.exited {
+                        self.exit_requested = true;
+                    }
+                }
+                TestKind::Ball => {
+                    if !self.test.spawned_ball && t >= 0.8 {
+                        self.spawn_ball(host, frame);
+                        self.test.spawned_ball = true;
+                    }
+                    let c = if (0.9..3.2).contains(&t) {
+                        CarControls { throttle: 1.0, boost: true, ..Default::default() }
+                    } else {
+                        CarControls::default()
+                    };
+                    self.test_controls = Some(c);
+                    if t >= 4.2 && !self.test.exited {
+                        self.exit_requested = true;
+                    }
+                }
+                TestKind::Spawn => {
+                    self.test_controls = Some(CarControls::default());
+                    if t >= 1.2 && !self.test.exited {
+                        self.exit_requested = true;
+                    }
+                }
+            }
+        }
+        if t >= self.test.next_report {
+            self.test.next_report = t + 0.5;
+            self.report(host);
+        }
+    }
+
+    fn report(&self, host: &dyn Host) {
+        let adapter = WorldAdapter::new(host);
+        let mut line = format!("t {:.2} mode={}", self.clock, if self.mode == Mode::Car { "car" } else { "skater" });
+        if let Some(car) = &self.car {
+            let g = adapter.to_game(car.pos);
+            line.push_str(&format!(
+                " car={} pos=({:.2},{:.2},{:.2})m speed={:.0} uu/s ({:.2} m/s) boost={:.0} ground={} vel=({:.0},{:.0},{:.0})",
+                self.car_kind.name(),
+                nz(g[0]),
+                nz(g[1]),
+                nz(g[2]),
+                car.vel.length(),
+                car.vel.length() * 0.01,
+                car.boost.amount,
+                car.is_on_ground as u8,
+                car.vel.x,
+                car.vel.y,
+                car.vel.z
+            ));
+        } else {
+            line.push_str(" car=-");
+        }
+        if let Some(ball) = &self.ball {
+            let g = adapter.to_game(ball.pos);
+            line.push_str(&format!(
+                " ball=({:.2},{:.2},{:.2})m bvel=({:.0},{:.0},{:.0}) uu/s",
+                nz(g[0]),
+                nz(g[1]),
+                nz(g[2]),
+                ball.vel.x,
+                ball.vel.y,
+                ball.vel.z
+            ));
+        }
+        line.push_str(&format!(" tick={} acc={:.4}", self.tick, self.accumulator));
+        self.say(host, line);
+    }
+}
