@@ -78,6 +78,16 @@ def stage_pack(dist: Path, assets_dir: Path | None, slim: bool = False) -> Path:
                 print(f"  + mod/models/{name} ({src.stat().st_size} bytes)")
         if not any(models.iterdir()):
             models.rmdir()
+
+        sounds_src = assets_dir / "sounds"
+        if sounds_src.is_dir():
+            sounds = pack / "mod" / "sounds"
+            sounds.mkdir(parents=True, exist_ok=True)
+            for src in sorted(sounds_src.glob("*.wav")):
+                shutil.copy2(src, sounds / src.name)
+                print(f"  + mod/sounds/{src.name} ({src.stat().st_size} bytes)")
+            if not any(sounds.iterdir()):
+                sounds.rmdir()
     return pack
 
 

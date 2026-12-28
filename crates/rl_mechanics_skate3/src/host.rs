@@ -46,8 +46,8 @@ pub trait Host {
         false
     }
 
-    // Sound hooks: wired in a later phase. Default no-ops.
-    fn sound_start(&self, _id: u32, _name: &str, _volume: f32, _pitch: f32, _looped: bool) -> bool { false }
+    // Sound hooks. Default no-ops (hosts without sound support).
+    fn sound_start(&self, _name: &str, _volume: f32, _pitch: f32, _looped: bool) -> u32 { 0 }
     fn sound_update(&self, _id: u32, _volume: f32, _pitch: f32) -> bool { false }
     fn sound_stop(&self, _id: u32) -> bool { false }
 }

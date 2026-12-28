@@ -48,17 +48,16 @@ pub type S3DrawMeshFn = Option<
 pub type S3SoundStartFn = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
-        id: u32,
         name: *const c_char,
         volume: f32,
         pitch: f32,
-        looped: u32,
-    ) -> c_int,
+        looped: c_int,
+    ) -> u32,
 >;
 pub type S3SoundUpdateFn = Option<
-    unsafe extern "C" fn(context: *mut c_void, id: u32, volume: f32, pitch: f32) -> c_int,
+    unsafe extern "C" fn(context: *mut c_void, id: u32, volume: f32, pitch: f32),
 >;
-pub type S3SoundStopFn = Option<unsafe extern "C" fn(context: *mut c_void, id: u32) -> c_int>;
+pub type S3SoundStopFn = Option<unsafe extern "C" fn(context: *mut c_void, id: u32)>;
 pub type S3DrawRectFn = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
@@ -415,6 +414,22 @@ impl Host for FfiHost {
         let Some(draw) = self.host.draw_text else { return false };
         let Ok(text) = std::ffi::CString::new(text) else { return false };
         unsafe { draw(self.host.context, text.as_ptr(), x, y, size, rgba, align); true }
+    }
+
+    fn sound_start(&self, name: &str, volume: f32, pitch: f32, looped: bool) -> u32 {
+        let Some(start) = self.host.sound_start else { return 0 };
+        let Ok(name) = std::ffi::CString::new(name) else { return 0 };
+        unsafe { start(self.host.context, name.as_ptr(), volume, pitch, if looped { 1 } else { 0 }) }
+    }
+
+    fn sound_update(&self, id: u32, volume: f32, pitch: f32) -> bool {
+        let Some(update) = self.host.sound_update else { return false };
+        unsafe { update(self.host.context, id, volume, pitch); true }
+    }
+
+    fn sound_stop(&self, id: u32) -> bool {
+        let Some(stop) = self.host.sound_stop else { return false };
+        unsafe { stop(self.host.context, id); true }
     }
 }
 

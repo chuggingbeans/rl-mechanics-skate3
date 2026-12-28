@@ -37,6 +37,28 @@ const MODEL_OCTANE_WHEEL: &str = "mod/models/octane_wheel.s3mesh";
 const MODEL_DOMINUS_BODY: &str = "mod/models/dominus_body.s3mesh";
 const MODEL_DOMINUS_WHEEL: &str = "mod/models/dominus_wheel.s3mesh";
 
+// Pack-relative sound paths.
+const SND_ENGINE: &str = "mod/sounds/engine_loop.wav";
+const SND_BOOST: &str = "mod/sounds/boost_loop.wav";
+const SND_JUMP: &str = "mod/sounds/jump.wav";
+const SND_LAND: &str = "mod/sounds/land.wav";
+const SND_BALL_HIT: &str = "mod/sounds/ball_hit.wav";
+const SND_WALL_HIT: &str = "mod/sounds/wall_hit.wav";
+const SND_PAD_PICKUP: &str = "mod/sounds/pad_pickup.wav";
+const SND_GOAL: &str = "mod/sounds/goal.wav";
+const SND_FLIP_RESET: &str = "mod/sounds/flip_reset.wav";
+const SND_SUPERSONIC: &str = "mod/sounds/supersonic.wav";
+
+const SFX_JUMP: usize = 0;
+const SFX_LAND: usize = 1;
+const SFX_BALL_HIT: usize = 2;
+const SFX_WALL_HIT: usize = 3;
+const SFX_PAD_PICKUP: usize = 4;
+const SFX_GOAL: usize = 5;
+const SFX_FLIP_RESET: usize = 6;
+const SFX_SUPERSONIC: usize = 7;
+const SFX_COUNT: usize = 8;
+
 // Wheel hub positions in car-local engine metres (+X forward, +Y up, +Z right), from glb_split_car.py.
 const OCTANE_WHEEL_HUBS_M: [[f32; 3]; 4] = [
     [-0.236626, 0.120706, 0.239207],
@@ -591,6 +613,9 @@ pub struct Game {
     arena_goal_time: f64,
     flip_reset_flash_until: f64,
     wheel_spin: f32,
+    engine_loop_id: u32,
+    boost_loop_id: u32,
+    last_sfx: [f64; SFX_COUNT],
 }
 
 impl Game {
@@ -674,6 +699,9 @@ impl Game {
             arena_goal_time: 0.0,
             flip_reset_flash_until: 0.0,
             wheel_spin: 0.0,
+            engine_loop_id: 0,
+            boost_loop_id: 0,
+            last_sfx: [0.0; SFX_COUNT],
         }
     }
 
@@ -919,6 +947,7 @@ impl Game {
             }
         }
         if self.mode == Mode::Car {
+            self.update_car_audio(host);
             self.update_cam_swivel(frame);
             self.fill_car_output(host, frame, out);
         }
@@ -1203,6 +1232,14 @@ impl Game {
     }
 
     fn reset_scene(&mut self, host: &dyn Host, scene: u32) {
+        if self.engine_loop_id != 0 {
+            host.sound_stop(self.engine_loop_id);
+            self.engine_loop_id = 0;
+        }
+        if self.boost_loop_id != 0 {
+            host.sound_stop(self.boost_loop_id);
+            self.boost_loop_id = 0;
+        }
         let had_car = self.car.is_some() || self.ball.is_some();
         self.scene = scene;
         self.mode = Mode::Skater;
@@ -1565,6 +1602,15 @@ impl Game {
         self.cam_swivel = 0.0;
         self.cam_ready = false;
         self.visual_rot_ready = false;
+        if self.engine_loop_id != 0 {
+            host.sound_stop(self.engine_loop_id);
+            self.engine_loop_id = 0;
+        }
+        let h = host.sound_start(SND_ENGINE, 0.25, 0.85, true);
+        self.engine_loop_id = h;
+        if h != 0 {
+            host.log(&format!("audio: engine loop on (handle {})", h));
+        }
         let g = Units::STOCK.pos_to_engine_yup(pos);
         self.say(
             host,
@@ -1616,6 +1662,14 @@ impl Game {
                 ),
             );
         }
+        if self.engine_loop_id != 0 {
+            host.sound_stop(self.engine_loop_id);
+            self.engine_loop_id = 0;
+        }
+        if self.boost_loop_id != 0 {
+            host.sound_stop(self.boost_loop_id);
+            self.boost_loop_id = 0;
+        }
         self.mode = Mode::Skater;
         self.accumulator = 0.0;
         self.test_controls = None;
@@ -1627,6 +1681,45 @@ impl Game {
             car.is_supersonic = false;
             car.supersonic_time = 0.0;
             car.handbrake_val = 0.0;
+        }
+    }
+
+    fn play_sfx(&mut self, host: &dyn Host, idx: usize, name: &str, volume: f32, pitch: f32, min_interval: f64) {
+        if self.clock - self.last_sfx[idx] < min_interval {
+            return;
+        }
+        let _ = host.sound_start(name, volume, pitch, false);
+        self.last_sfx[idx] = self.clock;
+    }
+
+    fn update_car_audio(&mut self, host: &dyn Host) {
+        let Some(car) = self.car.as_ref() else { return };
+        let max_speed = self.cfg.car_max_speed;
+        let speed_frac = if max_speed > 0.0 {
+            (car.vel.length() / max_speed).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let boosting = car.boost.is_boosting;
+        let throttle_abs = self.last_controls.throttle.abs();
+        if self.engine_loop_id != 0 {
+            let pitch = (0.80 + 0.95 * speed_frac + if boosting { 0.10 } else { 0.0 }).clamp(0.5, 2.5);
+            let volume = (0.22 + 0.28 * speed_frac + if throttle_abs > 0.1 { 0.10 } else { 0.0 } + if boosting { 0.10 } else { 0.0 }).clamp(0.0, 1.0);
+            host.sound_update(self.engine_loop_id, volume, pitch);
+        }
+        // Boost loop.
+        if boosting {
+            if self.boost_loop_id == 0 {
+                let h = host.sound_start(SND_BOOST, 0.55, 0.95, true);
+                self.boost_loop_id = h;
+            }
+            if self.boost_loop_id != 0 {
+                let pitch = 0.95 + 0.25 * speed_frac;
+                host.sound_update(self.boost_loop_id, 0.55, pitch);
+            }
+        } else if self.boost_loop_id != 0 {
+            host.sound_stop(self.boost_loop_id);
+            self.boost_loop_id = 0;
         }
     }
 
@@ -1810,6 +1903,15 @@ impl Game {
         self.last_controls = CarControls::default();
         self.arena_kickoff_needed = false;
         self.wheel_spin = 0.0;
+        if self.engine_loop_id != 0 {
+            host.sound_stop(self.engine_loop_id);
+            self.engine_loop_id = 0;
+        }
+        let h = host.sound_start(SND_ENGINE, 0.25, 0.85, true);
+        self.engine_loop_id = h;
+        if h != 0 {
+            host.log(&format!("audio: engine loop on (handle {})", h));
+        }
         host.log("arena kickoff");
     }
 
@@ -1921,6 +2023,7 @@ impl Game {
         let Some(mut car) = self.car.take() else { return };
         let start_pos = car.pos;
         let start_rot = car.rot;
+        let was_supersonic = car.is_supersonic;
         let tick_cfg = self.tick_config();
 
         let mut tick_controls = *controls;
@@ -1932,7 +2035,22 @@ impl Game {
         let was_grounded = car.is_on_ground;
         step_car_with(&mut car, &tick_controls, &tick_cfg, &self.arena, dt);
 
+        let vel_before_hull = car.vel;
         self.last_hit = self.resolve_car_hull(&self.arena, &mut car, start_pos, start_rot, hitbox, was_grounded, &tick_cfg);
+
+        // One-shot SFX.
+        if was_grounded && controls.jump && !car.is_on_ground {
+            self.play_sfx(host, SFX_JUMP, SND_JUMP, 0.5, 1.0, 0.12);
+        }
+        if !was_grounded && car.is_on_ground {
+            self.play_sfx(host, SFX_LAND, SND_LAND, 0.45, 1.0, 0.15);
+        }
+        if let Some((_, normal)) = self.last_hit {
+            let into = -vel_before_hull.dot(normal);
+            if into > 350.0 {
+                self.play_sfx(host, SFX_WALL_HIT, SND_WALL_HIT, 0.5, 1.0, 0.12);
+            }
+        }
 
         if let Some(mut ball) = self.ball.take() {
             step_ball_with(&mut ball, &tick_cfg, &self.arena, dt);
@@ -1942,18 +2060,26 @@ impl Game {
                 if h.flip_reset {
                     host.log("flip reset");
                     self.flip_reset_flash_until = self.clock + 0.6;
+                    self.play_sfx(host, SFX_FLIP_RESET, SND_FLIP_RESET, 0.5, 1.0, 0.15);
                 }
                 if let Some(extra) = h.extra_hit_vel {
                     if extra.length() > 50.0 {
                         host.log(&format!("ball hit by {}: extra impulse", self.car_kind.name()));
                     }
                 }
+                let extra_speed = h.extra_hit_vel.map(|v| v.length()).unwrap_or(0.0);
+                let vol = (0.45 + 0.5 * (extra_speed / 1500.0).min(1.0)).clamp(0.0, 1.0);
+                self.play_sfx(host, SFX_BALL_HIT, SND_BALL_HIT, vol, 1.0, 0.10);
             }
             self.ball = Some(ball);
             self.spin_ball_visual(dt);
         }
 
-        self.update_arena_boost_pads(&mut car);
+        self.update_arena_boost_pads(&mut car, host);
+
+        if !was_supersonic && car.is_supersonic {
+            self.play_sfx(host, SFX_SUPERSONIC, SND_SUPERSONIC, 0.7, 1.0, 0.5);
+        }
 
         if car.is_on_ground {
             self.last_ground = (car.pos, car.rot);
@@ -1978,7 +2104,7 @@ impl Game {
         self.car = Some(car);
     }
 
-    fn update_arena_boost_pads(&mut self, car: &mut CarState) {
+    fn update_arena_boost_pads(&mut self, car: &mut CarState, host: &dyn Host) {
         // respawn timers
         for pad in self.arena_pads.iter_mut() {
             if !pad.2 && self.clock >= pad.3 {
@@ -1986,6 +2112,7 @@ impl Game {
             }
         }
         let car_xy = Vec3::new(car.pos.x, car.pos.y, 0.0);
+        let mut picked: Option<BoostPadKind> = None;
         for pad in self.arena_pads.iter_mut() {
             if !pad.2 {
                 continue;
@@ -2007,9 +2134,17 @@ impl Game {
                         BoostPadKind::Big => 10.0,
                         BoostPadKind::Small => 4.0,
                     };
+                    picked = Some(pad.1);
                     pad.3 = self.clock + delay;
                 }
             }
+        }
+        if let Some(kind) = picked {
+            let pitch = match kind {
+                BoostPadKind::Big => 1.0,
+                BoostPadKind::Small => 1.15,
+            };
+            self.play_sfx(host, SFX_PAD_PICKUP, SND_PAD_PICKUP, 0.6, pitch, 0.10);
         }
     }
 
@@ -2034,6 +2169,9 @@ impl Game {
                 "goal: blue {} - {} orange",
                 self.arena_score_blue, self.arena_score_orange
             ));
+            if !self.settings.game_mode_free_play() {
+                self.play_sfx(host, SFX_GOAL, SND_GOAL, 0.8, 1.0, 0.5);
+            }
             self.arena_goal_pending = true;
             self.arena_goal_time = self.clock + 1.2;
         }
@@ -2097,6 +2235,7 @@ impl Game {
         let Some(mut car) = self.car.take() else { return };
         let start_pos = car.pos;
         let start_rot = car.rot;
+        let was_supersonic = car.is_supersonic;
         let tick_cfg = self.tick_config();
 
         // Rocket League's default free air roll: powerslide + steer while airborne rolls the car
@@ -2112,7 +2251,22 @@ impl Game {
         step_car_with(&mut car, &tick_controls, &tick_cfg, adapter, dt);
 
         // --- car vs world walls / obstacles (sliding hitbox sweep) ---
+        let vel_before_hull = car.vel;
         self.last_hit = self.resolve_car_hull(adapter, &mut car, start_pos, start_rot, hitbox, was_grounded, &tick_cfg);
+
+        // One-shot SFX.
+        if was_grounded && controls.jump && !car.is_on_ground {
+            self.play_sfx(adapter.host, SFX_JUMP, SND_JUMP, 0.5, 1.0, 0.12);
+        }
+        if !was_grounded && car.is_on_ground {
+            self.play_sfx(adapter.host, SFX_LAND, SND_LAND, 0.45, 1.0, 0.15);
+        }
+        if let Some((_, normal)) = self.last_hit {
+            let into = -vel_before_hull.dot(normal);
+            if into > 350.0 {
+                self.play_sfx(adapter.host, SFX_WALL_HIT, SND_WALL_HIT, 0.5, 1.0, 0.12);
+            }
+        }
 
         // --- ball ---
         if let Some(mut ball) = self.ball.take() {
@@ -2124,6 +2278,7 @@ impl Game {
                 if h.flip_reset {
                     adapter.host.log("flip reset");
                     self.flip_reset_flash_until = self.clock + 0.6;
+                    self.play_sfx(adapter.host, SFX_FLIP_RESET, SND_FLIP_RESET, 0.5, 1.0, 0.15);
                 }
                 if let Some(extra) = h.extra_hit_vel {
                     if extra.length() > 50.0 {
@@ -2144,12 +2299,18 @@ impl Game {
                         );
                     }
                 }
+                let extra_speed = h.extra_hit_vel.map(|v| v.length()).unwrap_or(0.0);
+                let vol = (0.45 + 0.5 * (extra_speed / 1500.0).min(1.0)).clamp(0.0, 1.0);
+                self.play_sfx(adapter.host, SFX_BALL_HIT, SND_BALL_HIT, vol, 1.0, 0.10);
             }
             self.ball = Some(ball);
             self.spin_ball_visual(dt);
         }
 
         // --- ground bookkeeping, fall recovery ---
+        if !was_supersonic && car.is_supersonic {
+            self.play_sfx(adapter.host, SFX_SUPERSONIC, SND_SUPERSONIC, 0.7, 1.0, 0.5);
+        }
         if car.is_on_ground {
             self.last_ground = (car.pos, car.rot);
             self.air_time = 0.0;

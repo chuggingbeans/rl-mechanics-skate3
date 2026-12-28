@@ -141,13 +141,12 @@ Ball/Car/All). Hidden test aid unchanged:
   `glb_split_car.py`, then packed from a local `--assets-dir` (third-party assets are not in this
   repo). Fork exe (draw_mesh + sound_* + draw_rect/draw_text hooks) installed at `D:\RocketLeagueFork`.
 * No skater-on-foot prompt text while near the car (ABI v1 only draws HUD while possessing).
-* Car audio is not wired yet (host exposes sound_* hooks; engine/boost SFX pending).
+* Car audio is wired through the host's appended sound_* hooks: looping engine (volume/pitch follow speed and throttle/boost) and boost loops, plus one-shot jump, land, ball hit, wall hit, boost-pad pickup, goal (Match only), flip reset and supersonic sounds; old hosts without the hooks stay silent.
 * Car–world hits cancel velocity into the surface and slide along it (no wall bounce/tumble); no
   wall-riding or landing on steep cliff faces.
 * Car–ball friction/spin and car rotation from hits are not modelled (framework side).
 * No car–skater or car–car collision; the skater's own movement stays Skate 3's.
-* **No car audio yet** (engine, boost, jump, ball-hit sounds): the plugin ABI has no sound callback,
-  so it needs another appended host hook (see `research/modding/PLUGINS.md` in the CE repo).
+
 
 ## Repository layout
 
