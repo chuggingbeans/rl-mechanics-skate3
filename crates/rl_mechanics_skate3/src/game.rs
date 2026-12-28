@@ -23,6 +23,10 @@ pub const ENTER_RANGE_UU: f32 = 250.0;
 const SPAWN_CAR_AHEAD_M: f32 = 3.6;
 /// Spawn distance: ball ahead of the skater / car, metres.
 const SPAWN_BALL_AHEAD_M: f32 = 2.6;
+/// Pack-relative paths of the static meshes handed to the host's draw hook (see tools/blender_export_s3mesh.py).
+const MODEL_CAR_OCTANE: &str = "mod/models/octane.s3mesh";
+const MODEL_CAR_DOMINUS: &str = "mod/models/dominus.s3mesh";
+const MODEL_BALL: &str = "mod/models/ball.s3mesh";
 /// Hidden skater follow distance (uu) and period (s), like First Person Bhop.
 const FOLLOW_DISTANCE_UU: f32 = 2000.0;
 const FOLLOW_INTERVAL_S: f64 = 1.5;
@@ -268,11 +272,15 @@ pub struct Game {
     /// Last place the hidden skater was put, and when (streaming follow).
     last_place: Vec3,
     last_place_time: f64,
+    /// Visual orientation of the ball (core frame), rolled by its angular velocity for the draw hook.
+    ball_rot: Quat,
     /// Input edges.
     prev_buttons: u16,
     prev_keys: [u8; 256],
     /// Test script.
     test: TestState,
+    /// Hidden test aid override: `SKATE3_PLUGIN_TEST="<kind> dominus"` forces the car model.
+    test_car: Option<CarChoice>,
     test_controls: Option<CarControls>,
     exit_requested: bool,
 }
@@ -280,14 +288,22 @@ pub struct Game {
 impl Game {
     /// New plugin instance. `test` is the `SKATE3_PLUGIN_TEST` string (empty for normal play).
     pub fn new(test: &str) -> Self {
-        let kind = match test.split_whitespace().next() {
+        let mut words = test.split_whitespace();
+        let kind = match words.next() {
             Some("drive") => Some(TestKind::Drive),
             Some("ball") => Some(TestKind::Ball),
             Some("spawn") => Some(TestKind::Spawn),
             _ => None,
         };
+        let test_car = test
+            .split_whitespace()
+            .find_map(|w| match w {
+                "dominus" | "Dominus" => Some(CarChoice::Dominus),
+                "octane" | "Octane" => Some(CarChoice::Octane),
+                _ => None,
+            });
         let settings = Settings::default();
-        let car_kind = CarChoice::from_index(settings.car);
+        let car_kind = test_car.unwrap_or_else(|| CarChoice::from_index(settings.car));
         Self {
             cfg: MechanicsConfig::default(),
             settings,
@@ -306,9 +322,11 @@ impl Game {
             air_time: 0.0,
             last_place: Vec3::ZERO,
             last_place_time: 0.0,
+            ball_rot: Quat::IDENTITY,
             prev_buttons: 0,
             prev_keys: [0; 256],
             test: TestState { kind, next_report: 0.5, ..Default::default() },
+            test_car,
             test_controls: None,
             exit_requested: false,
         }
@@ -338,8 +356,10 @@ impl Game {
     pub fn set_setting(&mut self, key: &str, index: u32) {
         match key {
             "car" => {
-                self.settings.car = (index as usize).min(CarChoice::ALL.len() - 1);
-                self.car_kind = CarChoice::from_index(self.settings.car);
+                if self.test_car.is_none() {
+                    self.settings.car = (index as usize).min(CarChoice::ALL.len() - 1);
+                    self.car_kind = CarChoice::from_index(self.settings.car);
+                }
             }
             "start_boost" => self.settings.start_boost = (index as usize).min(1),
             "camera" => self.settings.camera = (index as usize).min(2),
@@ -356,11 +376,12 @@ impl Game {
     }
 
     /// Camera profile: (back uu, height uu, look-at height uu, vertical FOV degrees).
+    /// (The car is 1.18 m long like the real one, so the chase camera sits closer than a GTA-style one.)
     fn camera_profile(&self) -> (f32, f32, f32, f32) {
         match self.settings.camera {
-            0 => (480.0, 190.0, 70.0, 82.0),
-            2 => (820.0, 320.0, 100.0, 76.0),
-            _ => (620.0, 250.0, 90.0, 80.0),
+            0 => (340.0, 140.0, 65.0, 82.0),
+            2 => (580.0, 230.0, 95.0, 76.0),
+            _ => (440.0, 175.0, 75.0, 80.0),
         }
     }
 
@@ -438,7 +459,41 @@ impl Game {
         if self.mode == Mode::Car {
             self.fill_car_output(host, frame, out);
         }
+        // Meshes the host draws (when the game has the appended draw hook; older games ignore them).
+        self.submit_draws(host);
         self.update_edges(frame);
+    }
+
+    /// Queue this frame's meshes with the host's draw hook: the parked/driven car and the ball, in
+    /// any mode, in the game frame (metres, +Y up; car pose from `Units`; ball rolled by its spin).
+    fn submit_draws(&self, host: &dyn Host) {
+        let units = Units::STOCK;
+        if let Some(car) = &self.car {
+            let pos = units.pos_to_engine_yup(car.pos);
+            let q = units.rot_to_engine_yup(car.rot);
+            let mesh = match self.car_kind {
+                CarChoice::Octane => MODEL_CAR_OCTANE,
+                CarChoice::Dominus => MODEL_CAR_DOMINUS,
+            };
+            host.draw_mesh(mesh, pos, [q.x, q.y, q.z, q.w], [1.0, 1.0, 1.0]);
+        }
+        if let Some(ball) = &self.ball {
+            let pos = units.pos_to_engine_yup(ball.pos);
+            let q = units.rot_to_engine_yup(self.ball_rot);
+            host.draw_mesh(MODEL_BALL, pos, [q.x, q.y, q.z, q.w], [1.0, 1.0, 1.0]);
+        }
+    }
+
+    /// Advance the ball's visual orientation by its angular velocity (`ang_vel` rad/s, core frame).
+    fn spin_ball_visual(&mut self, dt: f32) {
+        if let Some(ball) = &self.ball {
+            let w = ball.ang_vel;
+            let speed = w.length();
+            if speed > 1e-4 {
+                let dq = Quat::from_axis_angle(w / speed, speed * dt);
+                self.ball_rot = (dq * self.ball_rot).normalize();
+            }
+        }
     }
 
     fn update_edges(&mut self, frame: &FrameInput) {
@@ -692,6 +747,7 @@ impl Game {
         };
         let pos = units.pos_from_engine_yup(center.to_array());
         self.ball = Some(BallState { pos, vel: Vec3::ZERO, ang_vel: Vec3::ZERO });
+        self.ball_rot = Quat::IDENTITY;
         self.say(host, format!("spawned ball at ({:.2}, {:.2}, {:.2}) m", nz(center.x), nz(center.y), nz(center.z)));
         true
     }
@@ -784,11 +840,12 @@ impl Game {
             ticks += 1;
             self.tick += 1;
             step_ball_with(&mut ball, &self.cfg, &adapter, dt);
+            self.ball = Some(ball);
+            self.spin_ball_visual(dt);
         }
         if self.accumulator >= dt as f64 {
             self.accumulator %= dt as f64;
         }
-        self.ball = Some(ball);
     }
 
     /// Place the skater beside the car (left, right, behind), falling back to the car's spot.
@@ -815,13 +872,21 @@ impl Game {
             Vec3::new(0.0, side * 1.6, 0.0),
             Vec3::new(0.0, -side * 1.6, 0.0),
         ];
-        for off in candidates {
-            let p = adapter.to_game(car_pos + car_rot * off);
-            // Sweep a body-radius sphere down from 2 m above the car origin; the first hit must
-            // be walkable ground (a wall or ceiling in the way rejects the spot).
-            if let Some((point, _normal)) = ground_below(host, p[0], car_g[1], p[2], 2.0, 8.0, 0.28) {
-                return ([point.x, point.y + 0.01, point.z], forward);
+        for drop in [8.0f32, 40.0] {
+            for &off in &candidates {
+                let p = adapter.to_game(car_pos + car_rot * off);
+                // Sweep a body-radius sphere down from 2 m above the car origin; the first hit must
+                // be walkable ground (a wall or ceiling in the way rejects the spot). The second
+                // pass reaches further down when the car is high above a drop.
+                if let Some((point, _normal)) = ground_below(host, p[0], car_g[1], p[2], 2.0, drop, 0.28) {
+                    return ([point.x, point.y + 0.01, point.z], forward);
+                }
             }
+        }
+        // Airborne far above anything walkable: put the skater where the car last stood on ground.
+        if self.last_ground.0 != Vec3::ZERO {
+            let g = Units::STOCK.pos_to_engine_yup(self.last_ground.0);
+            return ([g[0], g[1] + 0.01, g[2]], forward);
         }
         (car_g, forward)
     }
@@ -953,6 +1018,7 @@ impl Game {
                 }
             }
             self.ball = Some(ball);
+            self.spin_ball_visual(dt);
         }
 
         // --- ground bookkeeping, fall recovery ---

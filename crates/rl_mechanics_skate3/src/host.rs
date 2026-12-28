@@ -27,6 +27,14 @@ pub trait Host {
     /// Sweep a sphere of `radius` metres from `a` to `b` through the world collision; returns the
     /// first contact the sphere moves into, or `None` when the way is free.
     fn sweep(&self, a: [f32; 3], b: [f32; 3], radius: f32) -> Option<SweepHit>;
+    /// Queue a static mesh of the pack (`mesh` relative to the pack folder) for the next presented
+    /// frame, at a world pose (game coordinates: metres, +Y up; `rotation` is a quaternion
+    /// (x, y, z, w) taking model space to world space; `scale` per axis, metres). Returns `false`
+    /// when the host cannot draw (a game without the appended ABI field). Default: no drawing.
+    fn draw_mesh(&self, mesh: &str, position: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> bool {
+        let _ = (mesh, position, rotation, scale);
+        false
+    }
 }
 
 /// Radius (uu) of the tiny sphere used to answer core raycasts with the host's sphere sweep.

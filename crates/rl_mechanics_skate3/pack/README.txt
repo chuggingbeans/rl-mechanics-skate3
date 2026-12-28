@@ -42,11 +42,12 @@ works on any map) and for ball contacts (mass 180:30, RocketSim's car-ball extra
 
 VISUALS
 -------
-Plugin ABI v1 gives the plugin a camera, player placement and a HUD text line - no 3D drawing.
-The car and ball are simulated with the chase camera and HUD, but are not drawn yet; they become
-visible once the host exposes a draw-mesh hook (or via a built-in fork). Model assets (converted
-from the user's FBX models, scaled to the hitboxes above) live in mod/models/ when the pack is
-built with --assets-dir.
+The CE host's appended draw_mesh hook draws the car and ball (Octane / Dominus .s3mesh plus
+embedded PNG textures) every frame, in both skater and car modes; nothing is drawn while the mod
+is disabled. Model assets (converted from the user's FBX models, scaled to the hitboxes above:
+Octane 6980 tris / 6 materials / 4 textures, Dominus 6778 tris / 7 materials / 4 textures,
+Ball 1766 tris / 2 materials / 1 texture) live in mod/models/ when the pack is built with
+--assets-dir.
 
 DEVELOPMENT / TESTING
 ---------------------

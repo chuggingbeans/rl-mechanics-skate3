@@ -11,9 +11,9 @@ Usage:
   `dist/RocketLeague.sce` with those files at the zip root.
 * `--install PLUGINS_DIR` copies the unpacked pack to `<PLUGINS_DIR>/rocket-league/`, e.g.
   `<game folder>/gamedata/plugins` (where the game reads plugin packs) or a dev `plugins` folder.
-* `--assets-dir DIR`: optional folder with converted model assets (octane.glb, dominus.glb,
-  ball.glb, models.json) copied into `mod/models/`. They are third-party assets and are never
-  stored in this repository.
+* `--assets-dir DIR`: optional folder with converted model assets (octane/dominus/ball `.glb` and
+  `.s3mesh`, `models.json`, `s3mesh.json`) copied into `mod/models/`. They are third-party assets
+  and are never stored in this repository.
 """
 import argparse
 import os
@@ -63,7 +63,7 @@ def stage_pack(dist: Path, assets_dir: Path | None) -> Path:
     if assets_dir is not None:
         models = pack / "mod" / "models"
         models.mkdir(parents=True, exist_ok=True)
-        for name in ("octane.glb", "dominus.glb", "ball.glb", "models.json"):
+        for name in ("octane.glb", "dominus.glb", "ball.glb", "models.json", "octane.s3mesh", "dominus.s3mesh", "ball.s3mesh", "s3mesh.json"):
             src = assets_dir / name
             if src.is_file():
                 shutil.copy2(src, models / name)

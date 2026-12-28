@@ -13,9 +13,9 @@ Skate 3 adapter, plugin pack and docs; the framework knows nothing about Skate 3
 > hitboxes, car–ball hits with Rocket League's extra hit impulse, chase camera, HUD, Mods page
 > settings, hidden-run test scripts and the `.sce` pack build all work and have been run in
 > Skate 3 CE (hidden University runs: spawn, enter, boost to 2300 uu/s, jump, exit; ball spawned,
-> hit by the car at 905 uu/s). **Not drawn yet:** plugin ABI v1 has no 3D draw hook — only camera,
-> HUD, placement and sweeps — so the car and ball are simulated invisibly until the host exposes a
-> draw-mesh capability (or a built-in fork does). See [`docs/SKATE3_PLUGIN.md`](docs/SKATE3_PLUGIN.md).
+> hit by the car at 905 uu/s). The car and ball are now **visible**: the CE host gained an appended
+> `draw_mesh` field (ABI stays v1; host size 56 -> 64 bytes) and the mod queues the parked car and
+> ball every frame, so they show in both skater and car modes. See [`docs/SKATE3_PLUGIN.md`](docs/SKATE3_PLUGIN.md).
 
 ## Install (dev)
 
@@ -28,6 +28,14 @@ python crates/rl_mechanics_skate3/tools/build_pack.py --install "D:/Skate3CE-fix
 
 That builds `RocketLeague.sce` in `dist/` and copies the unpacked pack to
 `Gamedata/plugins/rocket-league/` (a folder put there by hand is left alone by the launcher).
+To include the car/ball models, convert the FBX assets first (`blender_convert_models.py` to GLB,
+scaled to the real hitboxes, records `models.json`; `blender_export_s3mesh.py` to `.s3mesh` with
+embedded PNG textures), then build with `--assets-dir <converted dir>`:
+
+```bash
+python crates/rl_mechanics_skate3/tools/build_pack.py --assets-dir <converted dir> --out <dist> --install <game>/gamedata/plugins
+```
+
 Enable it in **Game Settings > Mods > Rocket League Mechanics > Enabled**, or launch with
 `--mod rocket-league=on`. It works in free roam (not in challenges, cutscenes, Replay Editor,
 Edit Skater, the park editor, demos or online challenge rounds) — same rules as every plugin.
@@ -82,12 +90,18 @@ Edit Skater, the park editor, demos or online challenge rounds) — same rules a
 * **Camera & HUD:** chase camera follows the car (Close/Normal/Far profiles), HUD shows car name,
   speed in uu/s and m/s, boost % and `SUPERSONIC`.
 
-## Not there yet
+## Verified in Skate 3 CE
 
-* **No visuals for the car/ball** — plugin ABI v1 has no draw-mesh call; see
-  [`docs/SKATE3_PLUGIN.md`](docs/SKATE3_PLUGIN.md) for the model pipeline and the ABI extension
-  needed. Converted GLBs (FBX models scaled to the hitboxes) go in `mod/models/`, which the pack
-  script copies from a local `--assets-dir` (third-party assets are not in this repo).
+Hidden runs with screenshots: the parked Octane beside the skater, the Octane in the chase camera
+while driving (HUD: `Octane 2300 uu/s (23.0 m/s) Boost 0% SUPERSONIC`), and the ball (RL ball
+diameter 1.825 m vs car length 1.18 m) with its texture. Hidden test aid unchanged:
+`SKATE3_PLUGIN_TEST="drive|ball|spawn"`.
+
+## Not there yet
+* **Visuals now work** — the CE host's appended `draw_mesh` hook draws the car and ball (Octane /
+  Dominus `.s3mesh` + embedded PNG textures) every frame, in both skater and car modes; nothing is
+  drawn while the mod is disabled. Converted models go in `mod/models/` (`.glb` + `.s3mesh`),
+  copied by the pack build from a local `--assets-dir` (third-party assets are not in this repo).
 * No skater-on-foot prompt text while near the car (ABI v1 only draws HUD while possessing).
 * Car–world hits cancel velocity into the surface (no wall bounce/tumble); no wall-riding.
 * Car–ball friction/spin and car rotation from hits are not modelled (framework side).
@@ -97,19 +111,20 @@ Edit Skater, the park editor, demos or online challenge rounds) — same rules a
 
 ```
 crates/rl_mechanics_skate3/          Rust cdylib + rlib (the plugin)
-  src/abi.rs                         Skate 3 CE plugin ABI v1 structs + exported s3_plugin_api + callbacks
-  src/host.rs                        Host trait over host->sweep/log, WorldAdapter (core CollisionWorld)
-  src/game.rs                        state machine: skater/car modes, spawning, enter/exit, ticks, camera, HUD, tests scripts
-  tests/plugin_tests.rs              12 integration tests against a fake world + C ABI round trip
+  src/abi.rs                         Skate 3 CE plugin ABI v1 structs + exported s3_plugin_api + callbacks (draw_mesh appended)
+  src/host.rs                        Host trait over host->sweep/log, WorldAdapter (core CollisionWorld); Host::draw_mesh
+  src/game.rs                        state machine: skater/car modes, spawning, enter/exit, ticks, camera, HUD, submit_draws()
+  tests/plugin_tests.rs              13 integration tests + 4 unit tests = 17 (incl. draw hook + old 56-byte host compat)
   pack/                              info.json, thumb.png, README.txt staged into RocketLeague.sce
-  tools/build_pack.py                release build (static CRT) -> dist/RocketLeague.sce + optional --install
-docs/SKATE3_PLUGIN.md                design, ABI notes, implementation status, testing, draw-hook plan
+  tools/build_pack.py                release build (static CRT) -> dist/RocketLeague.sce + optional --install; copies .s3mesh too
+  tools/blender_export_s3mesh.py     Blender: export a game static mesh (.s3mesh) + embedded PNG textures
+docs/SKATE3_PLUGIN.md                design, ABI notes, implementation status, testing, draw hook
 ```
 
 ## Build & test
 
 ```bash
-cargo test -p rl_mechanics_skate3          # 4 unit + 12 integration tests
+cargo test -p rl_mechanics_skate3          # 4 unit + 13 integration tests = 17
 python crates/rl_mechanics_skate3/tools/build_pack.py            # release DLL + dist/RocketLeague.sce
 ```
 

@@ -36,7 +36,7 @@ Source: `skate3-ce-src/modding/include/skate3/modding/plugin_abi.h`,
 | Put the skater on foot (teleport + facing) | âœ… `place`, `place_at`, `place_forward` |
 | HUD text line + crosshair | âœ… (only while the plugin possesses) |
 | Mod settings rows (saved, shown on Game Settings > Mods) | âœ… `S3PluginSetting` |
-| Draw custom 3D meshes (car, ball) | âŒ not in v1 â€” requested ABI extension |
+| Draw custom 3D meshes (car, ball) | yes - appended `draw_mesh` on `S3PluginHost` (host size 56 -> 64); ABI stays v1 |
 
 Coordinates are the game's world: **metres, +Y up**. The framework uses **uu, +Z up** â†’ the
 adapter converts with `Units`: `(x, y, z)_RL â†’ (x, z, y)_S3 * 0.01` (1 uu = 1 cm), including the
@@ -45,12 +45,12 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
 ## How the plugin is built (this repository)
 
 * `crates/rl_mechanics_skate3/src/abi.rs` â€” C-layout mirrors of `S3PluginHit`, `S3PluginHost`,
-  `S3PluginSetting`, `S3PluginFrame`, `S3PluginOutput`, `S3PluginApi`; the exported
+  `S3PluginSetting`, `S3PluginFrame`, `S3PluginOutput`, `S3PluginApi` (incl. appended `draw_mesh`); the exported
   `s3_plugin_api(host_abi_version)`; `create`/`destroy`/`set_setting`/`frame` callbacks with
   `catch_unwind` guards. Sizes and offsets are unit-tested against MSVC's layout of
   `plugin_abi.h` (e.g. `S3PluginFrame` 360 bytes, `player` at 316, `S3PluginApi` 64 bytes,
   `frame` at 56).
-* `src/host.rs` â€” `Host` trait (`log`, `sweep` in game coordinates) implemented over `S3PluginHost`
+* `src/host.rs` â€” `Host` trait (`log`, `sweep`, `draw_mesh` in game coordinates) implemented over `S3PluginHost`
   (`FfiHost`) or a fake in tests. `WorldAdapter` implements the framework's `CollisionWorld`
   (`raycast` + `sweep_sphere`) on top of sphere sweeps:
   * `sweep_sphere` forwards directly to `host->sweep` and maps fraction/point/normal back to core
@@ -77,12 +77,13 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
       recovers to the last grounded pose;
     * **hidden skater follow**: when grounded and more than 20 m from the last placement for
       1.5 s, `place` moves the hidden skater to the car so the world streams along (like bhop);
-    * **exit**: F/Enter/Y (press edge) â†’ `place` the skater on the first free ground spot to the
-      left / right / behind the car (swept with a 0.28 m sphere, first hit must be walkable
-      ground), park the car (zero velocity), `possess = 0`.
+    * **exit**: F/Enter/Y (press edge) -> `place` the skater on the first free ground spot to the
+      left / right / behind the car, probing walkable ground with the host sweep at 8 m below,
+      then 40 m below, falling back to the car's last grounded pose for exits high in the air
+      over a drop; park the car (zero velocity), `possess = 0`.
   * **Camera**: chase camera from the interpolated car pose (previous/current tick + accumulator
     fraction): eye behind and above, look-ahead target, unit forward, vertical FOV; three
-    profiles (Close 480/190 uu, 82Â°; Normal 620/250 uu, 80Â°; Far 820/320 uu, 76Â°). `focus` is the
+    profiles (Close: back 340 uu, height 140, look 65, FOV 82; Normal: 440 / 175 / 75 / 80; Far: 580 / 230 / 95 / 76). `focus` is the
     car position in game metres. The camera stays horizontal (no roll/pitch from car rotation).
   * **HUD**: `"<Car>  <speed> uu/s (<m/s>)  Boost <n>%[  SUPERSONIC]"` (â‰¤ 63 bytes).
   * **Pause / loss of control**: `held` stops ticks but keeps `possess` and the camera; `allowed=0`
@@ -91,7 +92,7 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
     functions the inputs use and log state every 0.5 s.
 * `tools/build_pack.py` â€” release build with `-C target-feature=+crt-static` (DLL depends only on
   system DLLs, exports `s3_plugin_api`), stages `dist/RocketLeague/` (`info.json`, `thumb.png`,
-  `README.txt`, `mod/plugin.dll`, optional `mod/models/`), zips `dist/RocketLeague.sce`.
+  `README.txt`, `mod/plugin.dll`, optional `mod/models/` incl. `.s3mesh`), zips `dist/RocketLeague.sce`.
   `--install <plugins dir>` copies the pack to `<dir>/rocket-league` (the game's plugins folder is
   `gamedata/plugins`; the launcher only imports signed packs, a folder placed there by hand is
   left alone).
@@ -111,18 +112,22 @@ Bullet's 2.5 uu margin; offsets are the real ones), public tables at
 sweeps and ball contacts. The ball also collides with the map with its sphere (radius 91.25 uu)
 through `host->sweep`.
 
-## Visual models (pending draw ABI)
+## Visual models (drawn via the draw hook)
 
 The user supplied FBX models + textures (`ball`, `Dominus`, `Octane`). They are third-party
-assets and stay outside this repo in a local folder; the pack build takes `--assets-dir DIR` to
-copy converted `octane.glb`, `dominus.glb`, `ball.glb` and `models.json` into `mod/models/`.
-`models.json` records the per-model uniform scale and offset that fit each model to its hitbox:
-length = hitbox length, box centre aligned to the hitbox centre (+forward, +elevation), wheels
-on the ground (bbox min z = 0), ball centre at the origin, diameter = 2 Ã— 91.25 uu. In engine
-coordinates (metres, +Y up) the car's visual uses the same pose as `CarState` (`Units`).
-
-Until the plugin ABI has a draw hook (or a built-in-mod fork draws them), the car and ball are
-invisible; the physics, hitbox collisions, camera and HUD work today.
+assets and stay outside this repo in a local folder. Two Blender scripts convert them:
+`blender_convert_models.py` exports GLBs scaled to the real hitboxes and records `models.json`;
+`blender_export_s3mesh.py` exports the game static mesh (`.s3mesh`) with embedded PNG atlas
+textures (decimated: Octane 6980 tris / 6 materials / 4 textures, Dominus 6778 tris / 7 materials
+/ 4 textures, Ball 1766 tris / 2 materials / 1 texture). The pack build takes `--assets-dir DIR`
+to copy `octane.glb`, `dominus.glb`, `ball.glb`, `models.json`, `*.s3mesh` and `s3mesh.json` into
+`mod/models/`. `models.json` records the per-model uniform scale and offset that fit each model to
+its hitbox: length = hitbox length, box centre aligned to the hitbox centre (+forward,
++elevation), wheels on the ground (bbox min z = 0), ball centre at the origin, diameter = 2 x
+91.25 uu. In engine coordinates (metres, +Y up) the car's visual uses the same pose as
+`CarState` (`Units`); `game.rs` `submit_draws()` queues the car at its core pose mapped with
+`Units::pos_to_engine_yup` / `rot_to_engine_yup` and the ball at its position plus a visual roll
+quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled.
 
 ## Session flow
 
@@ -135,8 +140,9 @@ invisible; the physics, hitbox collisions, camera and HUD work today.
 
 ## Tested
 
-* `cargo test -p rl_mechanics_skate3`: 4 unit tests (host adapter, ABI layout/table) + 12
-  integration tests with a fake flat-floor/arena world: skater default, spawn positions, enter
+* `cargo test -p rl_mechanics_skate3`: 4 unit tests (host adapter, ABI layout/table) + 13
+  integration tests with a fake flat-floor/arena world (incl. draw hook behaviour and old 56-byte
+  host compatibility): skater default, spawn positions, enter
   range + instant enter, exit placement, model switch + settings (Dominus hitbox, start boost,
   camera FOV), pad + keyboard driving to 2300 uu/s with HUD and camera checks, jump/air roll/
   recover, wall stops on x and z bounds with the real nose offset, carâ€“ball hit at the box with
@@ -157,14 +163,11 @@ invisible; the physics, hitbox collisions, camera and HUD work today.
 * Not checked in game: real pad/keyboard play by a person (hidden runs have no window input â€”
   input mapping is covered by the integration tests), the camera look by eye (screenshots not
   possible without a window in hidden runs), the Mods page rows by eye, plugins' behavior with
-  multiple scenes while driving (travel), and the draw hook (does not exist in ABI v1).
+  multiple scenes while driving (travel).
 
 ## Open items
 
-* Upstream CE plugin ABI extension to draw the car/ball meshes (or a built-in fork); the pack
-  already stages `mod/models/`.
-* Convert the user's FBX models to GLBs scaled to the hitboxes and add `models.json`.
-* Carâ€“world hits could bounce/tumble via a rigid-body response instead of cancelling normal
+* Car-world hits could bounce/tumble via a rigid-body response instead of cancelling normal
   velocity; wall-riding is not supported (ground model is flat-floor yaw only).
 * A prompt in skater mode ("Press F to enter") needs a HUD that is visible without `possess`
   (ABI v1 only draws HUD while possessing); today the press is logged only.

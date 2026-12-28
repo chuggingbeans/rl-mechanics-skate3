@@ -35,8 +35,20 @@ pub struct S3PluginHit {
 pub type S3LogFn = Option<unsafe extern "C" fn(context: *mut c_void, line: *const c_char)>;
 pub type S3SweepFn =
     Option<unsafe extern "C" fn(context: *mut c_void, a: *const f32, b: *const f32, radius: f32, hit: *mut S3PluginHit) -> c_int>;
+pub type S3DrawMeshFn = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        mesh: *const c_char,
+        position: *const f32,
+        rotation: *const f32,
+        scale: *const f32,
+    ) -> c_int,
+>;
 
 /// `S3PluginHost`: what the game offers the plugin (valid while it is loaded).
+///
+/// `pack_dir`, `data_dir`, `test` are the ABI v1 fields; `draw_mesh` was appended after ABI v1 (a
+/// game from before it passes a 56-byte host, so only read up to `size`).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct S3PluginHost {
@@ -48,6 +60,7 @@ pub struct S3PluginHost {
     pub pack_dir: *const c_char,
     pub data_dir: *const c_char,
     pub test: *const c_char,
+    pub draw_mesh: S3DrawMeshFn,
 }
 
 /// `S3PluginSetting`: one row of the mod's page.
@@ -277,6 +290,12 @@ impl Host for FfiHost {
         }
         Some(SweepHit { fraction: hit.fraction, position: hit.position, normal: hit.normal })
     }
+
+    fn draw_mesh(&self, mesh: &str, position: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> bool {
+        let Some(draw) = self.host.draw_mesh else { return false };
+        let Ok(mesh) = std::ffi::CString::new(mesh) else { return false };
+        unsafe { draw(self.host.context, mesh.as_ptr(), position.as_ptr(), rotation.as_ptr(), scale.as_ptr()) != 0 }
+    }
 }
 
 struct Instance {
@@ -300,18 +319,38 @@ unsafe extern "C" fn plugin_create(host: *const S3PluginHost) -> *mut c_void {
         if host.is_null() {
             return ptr::null_mut();
         }
-        let host = ptr::read_unaligned(host);
-        if host.abi_version != S3PLUGIN_ABI_VERSION || (host.size as usize) < std::mem::size_of::<S3PluginHost>() {
+        // ABI v1 host is 56 bytes (up to `test`); `draw_mesh` is appended after it, so read only what
+        // the game's own `size` says it provides.
+        let abi_version = ptr::read_unaligned(host as *const u32);
+        let host_size = ptr::read_unaligned((host as *const u8).add(4) as *const u32);
+        const V1_SIZE: usize = 56;
+        if abi_version != S3PLUGIN_ABI_VERSION || (host_size as usize) < V1_SIZE {
             return ptr::null_mut();
         }
-        let test = cstr_to_string(host.test);
-        let ffi_host = FfiHost { host };
+        let copy_n = (host_size as usize).min(std::mem::size_of::<S3PluginHost>());
+        let mut full = S3PluginHost {
+            abi_version,
+            size: host_size,
+            context: ptr::null_mut(),
+            log: None,
+            sweep: None,
+            pack_dir: ptr::null(),
+            data_dir: ptr::null(),
+            test: ptr::null(),
+            draw_mesh: None,
+        };
+        ptr::copy_nonoverlapping(host as *const u8, &mut full as *mut S3PluginHost as *mut u8, copy_n);
+        let has_draw = copy_n >= std::mem::size_of::<S3PluginHost>() && full.draw_mesh.is_some();
+        let draw_report = if has_draw { "mesh draw" } else { "no draw hook (older game)" };
+        let test = cstr_to_string(full.test);
+        let ffi_host = FfiHost { host: full };
         let game = Game::new(&test);
         let instance = Box::new(Instance { game, host: ffi_host });
         instance.host.say(&format!(
-            "rl-mechanics plugin {} ready: Skate 3 CE plugin ABI {}, 1 uu = 0.01 m, 120 Hz; controls: spawn car F5/D-pad Up, ball F6/D-pad Down, enter/exit F/Y, switch car F7, boost Shift/X/RB, jump Space/A, handbrake C/B, roll Q/E or D-pad L/R{}",
+            "rl-mechanics plugin {} ready: Skate 3 CE plugin ABI {}, 1 uu = 0.01 m, 120 Hz, {}; controls: spawn car F5/D-pad Up, ball F6/D-pad Down, enter/exit F/Y, switch car F7, boost Shift/X/RB, jump Space/A, handbrake C/B, roll Q/E or D-pad L/R{}",
             PLUGIN_VERSION,
             S3PLUGIN_ABI_VERSION,
+            draw_report,
             if test.is_empty() { String::new() } else { format!(", test \"{test}\"") }
         ));
         Box::into_raw(instance) as *mut c_void
@@ -427,7 +466,7 @@ mod tests {
         assert_eq!(offset_of!(S3PluginHit, position), 4);
         assert_eq!(offset_of!(S3PluginHit, normal), 16);
 
-        assert_eq!(size_of::<S3PluginHost>(), 56);
+        assert_eq!(size_of::<S3PluginHost>(), 64);
         assert_eq!(offset_of!(S3PluginHost, abi_version), 0);
         assert_eq!(offset_of!(S3PluginHost, size), 4);
         assert_eq!(offset_of!(S3PluginHost, context), 8);
@@ -436,6 +475,8 @@ mod tests {
         assert_eq!(offset_of!(S3PluginHost, pack_dir), 32);
         assert_eq!(offset_of!(S3PluginHost, data_dir), 40);
         assert_eq!(offset_of!(S3PluginHost, test), 48);
+        // Appended after ABI v1 (host from before it: 56 bytes).
+        assert_eq!(offset_of!(S3PluginHost, draw_mesh), 56);
 
         assert_eq!(size_of::<S3PluginSetting>(), 32);
         assert_eq!(offset_of!(S3PluginSetting, key), 0);

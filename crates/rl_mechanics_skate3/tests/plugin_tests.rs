@@ -22,11 +22,12 @@ struct MockWorld {
     min_z: f32,
     max_z: f32,
     logs: RefCell<Vec<String>>,
+    draws: RefCell<Vec<(String, [f32; 3], [f32; 4], [f32; 3])>>,
 }
 
 impl MockWorld {
     fn open() -> Self {
-        Self { min_x: -1e6, max_x: 1e6, min_z: -1e6, max_z: 1e6, logs: RefCell::new(Vec::new()) }
+        Self { min_x: -1e6, max_x: 1e6, min_z: -1e6, max_z: 1e6, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()) }
     }
 
     fn logs(&self) -> Vec<String> {
@@ -40,11 +41,20 @@ impl MockWorld {
     fn find(&self, needle: &str) -> bool {
         self.logs.borrow().iter().any(|l| l.contains(needle))
     }
+
+    fn draws(&self) -> Vec<(String, [f32; 3], [f32; 4], [f32; 3])> {
+        self.draws.borrow().clone()
+    }
 }
 
 impl Host for MockWorld {
     fn log(&self, line: &str) {
         self.logs.borrow_mut().push(line.to_string());
+    }
+
+    fn draw_mesh(&self, mesh: &str, position: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> bool {
+        self.draws.borrow_mut().push((mesh.to_string(), position, rotation, scale));
+        true
     }
 
     fn sweep(&self, a: [f32; 3], b: [f32; 3], radius: f32) -> Option<SweepHit> {
@@ -398,7 +408,7 @@ fn keyboard_walk_jump_roll_and_recover_drive_the_core() {
 
 #[test]
 fn hitbox_sweeps_stop_the_car_at_walls_and_map_bounds() {
-    let host = MockWorld { min_x: -50.0, max_x: 4.5, min_z: -50.0, max_z: 50.0, logs: RefCell::new(Vec::new()) };
+    let host = MockWorld { min_x: -50.0, max_x: 4.5, min_z: -50.0, max_z: 50.0, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()) };
     let mut game = Game::new("");
     let mut base = frame(1.0 / 60.0);
     // Spawn facing +X so the car drives straight at the wall at x = 4.5 m.
@@ -438,7 +448,7 @@ fn hitbox_sweeps_stop_the_car_at_walls_and_map_bounds() {
 #[test]
 fn hitbox_sweeps_stop_at_a_wall_straight_ahead() {
     // Arena bound at z = +2.5: car spawns at z = -0.4 and drives along +Z into the wall.
-    let host = MockWorld { min_x: -50.0, max_x: 50.0, min_z: -50.0, max_z: 2.5, logs: RefCell::new(Vec::new()) };
+    let host = MockWorld { min_x: -50.0, max_x: 50.0, min_z: -50.0, max_z: 2.5, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()) };
     let mut game = Game::new("");
     let mut base = frame(1.0 / 60.0);
     base.player = [0.0, 0.0, -4.0];
@@ -692,11 +702,125 @@ fn hidden_test_scripts_drive_ball_and_place() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Draw hook: meshes submitted for the host to draw (car + ball, in both modes)
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn draw_hook_gets_car_and_ball_meshes_in_both_modes() {
+    let host = MockWorld::open();
+    let mut game = Game::new("");
+    let f = frame(1.0 / 60.0);
+
+    // No car or ball yet: nothing to draw.
+    run(&mut game, &host, &f);
+    assert!(host.draws().is_empty());
+
+    // F5 spawns the Octane ahead (+Z, core yaw +90 deg): the same frame queues the mesh at that pose.
+    let mut f5 = f.clone();
+    f5.keys = key(VK_F5);
+    run(&mut game, &host, &f5);
+    let draws = host.draws();
+    assert_eq!(draws.len(), 1, "one car mesh: {draws:?}");
+    let (mesh, pos, rot, scale) = &draws[0];
+    assert_eq!(mesh, "mod/models/octane.s3mesh");
+    assert!((pos[0]).abs() < 0.02 && pos[1].abs() < 0.02 && (pos[2] - 3.6).abs() < 0.02, "car draw at game position: {pos:?}");
+    let q_core = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    let q_exp = Units::STOCK.rot_to_engine_yup(q_core);
+    let dot = (rot[0] * q_exp.x + rot[1] * q_exp.y + rot[2] * q_exp.z + rot[3] * q_exp.w).abs();
+    assert!((dot - 1.0).abs() < 1e-4, "car draw orientation follows the skater-enter/car pose: {rot:?} vs {:?}", q_exp.to_array());
+    assert_eq!(*scale, [1.0, 1.0, 1.0]);
+
+    // In skater mode the parked car keeps being drawn every frame (the host clears its list each frame).
+    host.draws.borrow_mut().clear();
+    for _ in 0..40 {
+        run(&mut game, &host, &f);
+    }
+    assert_eq!(host.draws().len(), 40, "one draw per frame while parked");
+
+    // Enter the car and drive: draws follow the moving car.
+    let mut near = f.clone();
+    near.player = [0.0, 0.0, 1.5];
+    tap_keys(&mut game, &host, near.clone(), &[VK_F]);
+    assert!(game.in_car());
+    host.draws.borrow_mut().clear();
+    let mut drive = near.clone();
+    drive.pad_connected = true;
+    drive.right_trigger = 255;
+    for _ in 0..30 {
+        run(&mut game, &host, &drive);
+    }
+    let draws = host.draws();
+    assert_eq!(draws.len(), 30, "one car draw per frame while driving");
+    let (mesh, pos, rot, _) = draws.last().unwrap();
+    assert_eq!(mesh, "mod/models/octane.s3mesh");
+    let g = game_pos(game.car().unwrap().pos);
+    assert!((pos[0] - g.x).abs() < 0.01 && (pos[1] - g.y).abs() < 0.01 && (pos[2] - g.z).abs() < 0.01, "draw at the car: {pos:?} vs {g:?}");
+    assert!((rot[0]).abs() < 1e-3 && (rot[1] + std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3 && (rot[3] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3, "unchanged heading quaternion: {rot:?}");
+    assert!(pos[2] > 5.0, "car moved forward: {pos:?}");
+
+    // F6 spawns the ball ahead: both meshes are queued from then on.
+    tap_keys(&mut game, &host, near.clone(), &[VK_F6]);
+    host.draws.borrow_mut().clear();
+    run(&mut game, &host, &near);
+    let draws = host.draws();
+    let meshes: Vec<&str> = draws.iter().map(|d| d.0.as_str()).collect();
+    assert_eq!(meshes, ["mod/models/octane.s3mesh", "mod/models/ball.s3mesh"], "car then ball: {meshes:?}");
+    let (_, bpos, brot, _) = &draws[1];
+    let bg = game_pos(game.ball().unwrap().pos);
+    assert!((bpos[0] - bg.x).abs() < 0.01 && (bpos[1] - bg.y).abs() < 0.01 && (bpos[2] - bg.z).abs() < 0.01, "ball draw at the ball: {bpos:?} vs {bg:?}");
+    assert!((bpos[1] - 0.9125).abs() < 0.05, "ball resting on the floor: {bpos:?}");
+    assert_eq!(*brot, [0.0, 0.0, 0.0, 1.0]);
+
+    // Exit (F): skater mode still draws the parked car + ball; F7 switches the car mesh to Dominus.
+    run(&mut game, &host, &tap_frame(&near));
+    tap_keys(&mut game, &host, near.clone(), &[VK_F]);
+    assert!(!game.in_car());
+    host.draws.borrow_mut().clear();
+    run(&mut game, &host, &near);
+    let draws = host.draws();
+    assert_eq!(draws.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["mod/models/octane.s3mesh", "mod/models/ball.s3mesh"]);
+    tap_keys(&mut game, &host, near.clone(), &[VK_F7]);
+    host.draws.borrow_mut().clear();
+    run(&mut game, &host, &near);
+    assert_eq!(host.draws()[0].0, "mod/models/dominus.s3mesh", "model switch changes the drawn mesh");
+
+    // When the mod is switched off nothing is drawn.
+    host.draws.borrow_mut().clear();
+    let mut off = near.clone();
+    off.enabled = false;
+    run(&mut game, &host, &off);
+    assert!(host.draws().is_empty(), "no draws while disabled");
+}
+
+fn tap_frame(base: &FrameInput) -> FrameInput {
+    let mut f = base.clone();
+    f.keys = [0; 256];
+    f.buttons = 0;
+    f
+}
+
+// ---------------------------------------------------------------------------------------------
 // C ABI round trip through the exported table
 // ---------------------------------------------------------------------------------------------
 
 struct FfiCtx {
     world: MockWorld,
+    draws: RefCell<Vec<String>>,
+}
+
+unsafe extern "C" fn ffi_draw_mesh(ctx: *mut c_void, mesh: *const c_char, position: *const f32, rotation: *const f32, scale: *const f32) -> c_int {
+    let ctx = &*(ctx as *const FfiCtx);
+    if mesh.is_null() || position.is_null() || rotation.is_null() || scale.is_null() {
+        return 0;
+    }
+    let mesh = CStr::from_ptr(mesh).to_str().unwrap_or("").to_string();
+    for i in 0..3 {
+        if !(*position.add(i)).is_finite() || !(*scale.add(i)).is_finite() {
+            return 0;
+        }
+    }
+    ctx.draws.borrow_mut().push(mesh);
+    1
 }
 
 unsafe extern "C" fn ffi_log(ctx: *mut c_void, line: *const c_char) {
@@ -732,7 +856,7 @@ fn c_abi_create_frame_destroy_round_trip() {
     let frame_fn = api.frame.unwrap();
     assert!(unsafe { create(std::ptr::null()) }.is_null());
 
-    let ctx = Box::into_raw(Box::new(FfiCtx { world: MockWorld::open() }));
+    let ctx = Box::into_raw(Box::new(FfiCtx { world: MockWorld::open(), draws: RefCell::new(Vec::new()) }));
     let pack_dir = CString::new(".").unwrap();
     let test_env = CString::new("").unwrap();
     let host = S3PluginHost {
@@ -744,6 +868,7 @@ fn c_abi_create_frame_destroy_round_trip() {
         pack_dir: pack_dir.as_ptr(),
         data_dir: std::ptr::null(),
         test: test_env.as_ptr(),
+        draw_mesh: Some(ffi_draw_mesh),
     };
     let mut bad_host = host;
     bad_host.abi_version = 2;
@@ -751,6 +876,25 @@ fn c_abi_create_frame_destroy_round_trip() {
     let mut small_host = host;
     small_host.size = 8;
     assert!(unsafe { create(&small_host) }.is_null());
+
+    // A host from before the draw field (size 56): the plugin still starts, it just never draws.
+    {
+        let old_ctx = Box::into_raw(Box::new(FfiCtx { world: MockWorld::open(), draws: RefCell::new(Vec::new()) }));
+        let mut old_host = host;
+        old_host.size = 56;
+        old_host.context = old_ctx as *mut c_void;
+        let old_plugin = unsafe { create(&old_host) };
+        assert!(!old_plugin.is_null(), "a 56-byte ABI v1 host still creates the plugin");
+        let mut of = S3PluginFrame::default();
+        of.scene = 3;
+        of.keys[VK_F5 as usize] = 1;
+        let mut oout = S3PluginOutput::default();
+        unsafe { frame_fn(old_plugin, &of, &mut oout) };
+        assert!(unsafe { &(*old_ctx).world }.find("spawned Octane"), "old host: car spawned");
+        assert!(unsafe { &(*old_ctx).draws }.borrow().is_empty(), "old host has no draw callback");
+        unsafe { destroy(old_plugin) };
+        unsafe { drop(Box::from_raw(old_ctx)) };
+    }
 
     let plugin = unsafe { create(&host) };
     assert!(!plugin.is_null(), "plugin instance created");
@@ -768,11 +912,13 @@ fn c_abi_create_frame_destroy_round_trip() {
     f.player = [0.0, 0.0, 0.0];
     f.camera_forward = [0.0, 0.0, 1.0];
     let mut out = S3PluginOutput::default();
-    // Frame 1: F5 spawns the car.
+    // Frame 1: F5 spawns the car; the draw callback gets its mesh in the game frame.
     f.keys[VK_F5 as usize] = 1;
     unsafe { frame_fn(plugin, &f, &mut out) };
     assert_eq!(out.possess, 0);
     assert!(world.find("spawned Dominus"), "logs: {:?}", world.logs());
+    assert_eq!(unsafe { &(*ctx).draws }.borrow().as_slice(), ["mod/models/dominus.s3mesh"], "FFI draw callback got the car mesh");
+    unsafe { &(*ctx).draws }.borrow_mut().clear();
     f.keys[VK_F5 as usize] = 0;
     unsafe { frame_fn(plugin, &f, &mut out) };
 
@@ -818,6 +964,10 @@ fn c_abi_create_frame_destroy_round_trip() {
     unsafe { frame_fn(plugin, &f, &mut out) };
     assert_eq!(out.possess, 0);
 
+    let ffi_draws = unsafe { &(*ctx).draws }.borrow();
+    assert!(ffi_draws.len() >= 4, "draws keep coming every frame: {}", ffi_draws.len());
+    assert!(ffi_draws.iter().all(|m| m == "mod/models/dominus.s3mesh"), "every frame draws the selected car: {ffi_draws:?}");
+    drop(ffi_draws);
     unsafe { destroy(plugin) };
     unsafe { drop(Box::from_raw(ctx)) };
 }
