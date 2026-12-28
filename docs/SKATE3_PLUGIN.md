@@ -308,6 +308,9 @@ the arena high above the Skate 3 map at `ARENA_ORIGIN_M = [0.0, 300.0, 0.0]` gam
   score text, current pad names in hints, `FLIP RESET` tag for 0.6 s after an airborne
   all-wheel ball touch (log contains `flip reset`). Hosts without the hooks get zero 2D calls and a
   <=63-byte `out.hud` fallback.
-- Arena collision has no curved corners yet (rectangular box); arena meshes, wheels, boost flames
-  and car audio are still not drawn (next phase).
+- Arena collision has no curved corners yet (rectangular box); car audio is still not wired (host
+  exposes sound_* hooks; engine/boost SFX pending).
+- Visuals now draw: arena, boost pads, boost flames, car body + wheels (Octane/Dominus), ball via
+  draw_mesh; assets from make_arena_meshes.py + glb_split_car.py; fork exe installed at
+  D:\RocketLeagueFork (draw_mesh + sound_* + draw_rect/draw_text hooks).
 `ARENA_ORIGIN_M` must be added to all core->engine positions in arena mode (draws, camera, place).

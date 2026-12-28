@@ -65,8 +65,12 @@ def stage_pack(dist: Path, assets_dir: Path | None, slim: bool = False) -> Path:
     if assets_dir is not None:
         models = pack / "mod" / "models"
         models.mkdir(parents=True, exist_ok=True)
-        for name in ("octane.glb", "dominus.glb", "ball.glb", "models.json", "octane.s3mesh", "dominus.s3mesh", "ball.s3mesh", "s3mesh.json"):
-            if slim and (name.endswith(".glb") or name == "models.json"):
+        mesh_names = ("ball.s3mesh", "arena.s3mesh", "boostpad_big.s3mesh", "boostpad_small.s3mesh",
+                      "boostflame.s3mesh", "octane_body.s3mesh", "octane_wheel.s3mesh",
+                      "dominus_body.s3mesh", "dominus_wheel.s3mesh")
+        other_names = ("octane.glb", "dominus.glb", "ball.glb", "models.json", "s3mesh.json", "car_parts.json")
+        for name in mesh_names + other_names:
+            if slim and (name.endswith(".glb") or name in ("models.json", "s3mesh.json", "car_parts.json")):
                 continue
             src = assets_dir / name
             if src.is_file():

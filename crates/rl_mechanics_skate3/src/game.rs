@@ -39,16 +39,16 @@ const MODEL_DOMINUS_WHEEL: &str = "mod/models/dominus_wheel.s3mesh";
 
 // Wheel hub positions in car-local engine metres (+X forward, +Y up, +Z right), from glb_split_car.py.
 const OCTANE_WHEEL_HUBS_M: [[f32; 3]; 4] = [
-    [-0.55, 0.05, 0.42],
-    [-0.55, 0.05, -0.42],
-    [0.60, 0.05, 0.42],
-    [0.60, 0.05, -0.42],
+    [-0.236626, 0.120706, 0.239207],
+    [-0.236626, 0.120706, -0.241395],
+    [0.489778, 0.107209, 0.221030],
+    [0.489778, 0.107209, -0.221709],
 ];
 const DOMINUS_WHEEL_HUBS_M: [[f32; 3]; 4] = [
-    [-0.60, 0.05, 0.45],
-    [-0.60, 0.05, -0.45],
-    [0.62, 0.05, 0.45],
-    [0.62, 0.05, -0.45],
+    [-0.330231, 0.114730, 0.276108],
+    [-0.330231, 0.114730, -0.275353],
+    [0.401873, 0.110224, 0.269932],
+    [0.401873, 0.110224, -0.266471],
 ];
 /// Hidden skater follow distance (uu) and period (s), like First Person Bhop.
 const FOLLOW_DISTANCE_UU: f32 = 2000.0;
@@ -1138,7 +1138,7 @@ impl Game {
             let spin = self.wheel_spin;
             let car_rot_engine = q;
             for (i, hub) in hubs_engine.iter().enumerate() {
-                let is_front = i < 2;
+                let is_front = hub[0] > 0.0;
                 let steer_i = if is_front { steer } else { 0.0 };
                 let spin_i = spin * if i >= 2 { 1.0 } else { 1.0 };
                 // hub offset in engine metres (car-local) -> world

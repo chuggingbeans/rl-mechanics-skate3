@@ -274,7 +274,7 @@ def build_arena(tex):
     # goal net box: back at x=±60? Wait engine field half length 51.2, goal depth? RL goal is just opening; visual net box depth 1.5m behind goal line.
     net_tris=[]
     for sign in (-1,1):
-        x_back = sign*(hl+1.5)
+        x_back = sign*60.0
         x_front = sign*hl
         # back wall
         for iz in range(6):
