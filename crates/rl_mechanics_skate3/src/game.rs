@@ -616,9 +616,32 @@ impl Game {
         self.car.as_ref()
     }
 
+    /// Test/debug helper: set the car state directly (core units, +Z up).
+    pub fn set_car(&mut self, pos: Vec3, boost: f32) {
+        let rot = Quat::IDENTITY;
+        self.car = Some(CarState {
+            pos,
+            rot,
+            is_on_ground: true,
+            boost: BoostState::with_amount(boost),
+            ..Default::default()
+        });
+        self.mode = Mode::Car;
+        self.prev_car = (pos, rot);
+        self.cur_car = (pos, rot);
+        self.last_ground = (pos, rot);
+        self.cam_ready = false;
+    }
+
     /// The spawned ball, if any (core units, +Z up).
     pub fn ball(&self) -> Option<&BallState> {
         self.ball.as_ref()
+    }
+
+    /// Test/debug helper: set the ball state directly (core units, +Z up).
+    pub fn set_ball(&mut self, pos: Vec3, vel: Vec3) {
+        self.ball = Some(BallState { pos, vel, ang_vel: Vec3::ZERO });
+        self.ball_rot = Quat::IDENTITY;
     }
 
     /// Whether the plugin currently has the player (car mode).
@@ -796,9 +819,14 @@ impl Game {
             }
         }
 
-        if self.settings.world == 0 && self.mode == Mode::Car {
+        if self.settings.world == 0 {
             self.arena_goal_check(host);
             self.arena_goal_timer(host);
+            for pad in self.arena_pads.iter_mut() {
+                if !pad.2 && self.clock >= pad.3 {
+                    pad.2 = true;
+                }
+            }
         }
         if self.mode == Mode::Car {
             self.update_cam_swivel(frame);
@@ -851,7 +879,12 @@ impl Game {
     fn trace_line(&self, host: &dyn Host) {
         let Some(car) = self.car.as_ref() else { return };
         let adapter = WorldAdapter::new(host);
-        let g = adapter.to_game(car.pos);
+        let mut g = adapter.to_game(car.pos);
+        if self.settings.world == 0 {
+            g[0] += ARENA_ORIGIN_M[0];
+            g[1] += ARENA_ORIGIN_M[1];
+            g[2] += ARENA_ORIGIN_M[2];
+        }
         let c = self.last_controls;
         let hit = match self.last_hit {
             Some((f, n)) => format!("hit=f{:.2}/n({:.2},{:.2},{:.2})", f, n.x, n.y, n.z),
@@ -1382,17 +1415,22 @@ impl Game {
     fn step_free_ball(&mut self, host: &dyn Host, seconds: f64) {
         let dt = self.cfg.tick_dt();
         self.accumulator += seconds.clamp(0.0, 0.5);
-        let adapter = WorldAdapter::new(host);
         let Some(mut ball) = self.ball.take() else { return };
         let mut ticks = 0;
         while self.accumulator >= dt as f64 && ticks < MAX_TICKS_PER_FRAME {
             self.accumulator -= dt as f64;
             ticks += 1;
             self.tick += 1;
-            step_ball_with(&mut ball, &self.cfg, &adapter, dt);
-            self.ball = Some(ball);
+            let tick_cfg = self.tick_config();
+            if self.settings.world == 0 {
+                step_ball_with(&mut ball, &tick_cfg, &self.arena, dt);
+            } else {
+                let adapter = WorldAdapter::new(host);
+                step_ball_with(&mut ball, &tick_cfg, &adapter, dt);
+            }
             self.spin_ball_visual(dt);
         }
+        self.ball = Some(ball);
         if self.accumulator >= dt as f64 {
             self.accumulator %= dt as f64;
         }
@@ -1555,6 +1593,52 @@ impl Game {
         host.log("arena kickoff");
     }
 
+    /// Goal reset: reset ball + car + pads, keep score and current mode.
+    fn arena_goal_reset(&mut self, host: &dyn Host) {
+        self.arena_pads = self
+            .arena
+            .pads()
+            .into_iter()
+            .map(|(p, k)| (p, k, true, 0.0_f64))
+            .collect();
+        let ball_r = self.cfg.ball.radius;
+        self.ball = Some(BallState {
+            pos: Vec3::new(0.0, 0.0, ball_r),
+            vel: Vec3::ZERO,
+            ang_vel: Vec3::ZERO,
+        });
+        self.ball_rot = Quat::IDENTITY;
+        let pos = Vec3::new(-2048.0, 0.0, 0.0);
+        let rot = Quat::IDENTITY;
+        self.car = Some(CarState {
+            pos,
+            rot,
+            is_on_ground: true,
+            boost: BoostState::with_amount(self.start_boost()),
+            ..Default::default()
+        });
+        self.accumulator = 0.0;
+        self.air_time = 0.0;
+        self.hit_tracker = BallHitTracker::default();
+        self.prev_car = (pos, rot);
+        self.cur_car = (pos, rot);
+        self.last_ground = (pos, rot);
+        self.last_place = pos;
+        self.last_place_time = self.clock;
+        self.test_controls = None;
+        self.exit_requested = false;
+        self.ball_cam = self.settings.ball_cam_on();
+        self.cam_swivel = 0.0;
+        if self.mode == Mode::Car {
+            self.cam_ready = false;
+            self.visual_rot_ready = false;
+        }
+        self.last_hit = None;
+        self.last_controls = CarControls::default();
+        self.arena_goal_pending = false;
+        host.log("arena kickoff");
+    }
+
     fn arena_recover_car(&mut self, host: &dyn Host, why: &str) {
         let Some(car) = self.car.as_ref() else { return };
         let boost = car.boost.amount;
@@ -1699,6 +1783,8 @@ impl Game {
             return;
         }
         let Some(ball) = self.ball.as_ref() else { return };
+        // debug
+        // host.log(&format!("ball pos {:?}", ball.pos));
         let hl = SoccarArena::FIELD_HALF_LENGTH;
         let ghw = SoccarArena::GOAL_HALF_WIDTH;
         let gh = SoccarArena::GOAL_HEIGHT;
@@ -1725,8 +1811,8 @@ impl Game {
         if self.clock < self.arena_goal_time {
             return;
         }
-        // kickoff reset (keep score)
-        self.arena_kickoff(host);
+        // kickoff reset (keep score, keep current mode)
+        self.arena_goal_reset(host);
     }
 
     fn step_car_mode(&mut self, host: &dyn Host, frame: &FrameInput, controls: Option<CarControls>) {

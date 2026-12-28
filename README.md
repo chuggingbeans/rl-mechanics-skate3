@@ -197,3 +197,10 @@ $env:SKATE3_PLUGIN_TEST='drive'
 MIT (see `LICENSE`). Not affiliated with Psyonix / Epic Games or the Skate 3 Community Edition
 authors. The `rl_mechanics` framework is MIT; Skate 3 CE plugin ABI header is GPL-3.0-only
 (`skate3/modding/plugin_abi.h`), re-implemented here as plain C-layout Rust types.
+
+## Rocket League arena mode
+
+Set the World mod-page row to **Rocket League arena** (default) to drive in the built-in soccar
+arena instead of a Skate 3 map: analytic SoccarArena collision, kickoff, boost pads, goals with
+a 1.2 s reset, and wall driving via 	ry_stick_to_wall. Hidden test aid: add rena to
+SKATE3_PLUGIN_TEST (e.g. rena drive); omit it (or add map) for Skate 3 map mode.

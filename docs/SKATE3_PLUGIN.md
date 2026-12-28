@@ -275,3 +275,28 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
   independent wheel contacts).
 * A prompt in skater mode ("Press F to enter") needs a HUD that is visible without `possess`
   (ABI v1 only draws HUD while possessing); today the press is logged only.
+## Rocket League arena mode
+
+The plugin now also supports a built-in Rocket League soccar arena (core `SoccarArena`), toggled by the
+new `World` settings row (`world`, default 0 = Rocket League arena; 1 = Skate 3 map). Arena mode
+runs the car and ball against `SoccarArena`'s analytic collision world (no host sweeps) and places
+the arena high above the Skate 3 map at `ARENA_ORIGIN_M = [0.0, 300.0, 0.0]` game metres (+Y up).
+
+- Kickoff: ball at `(0,0,ball_radius)` core, car at `(-2048,0,0)` core facing +X, start boost from
+  settings, all pads active, score 0-0. Initial arena entry auto-enters the car (`possess`) and snaps
+  the camera. Goals reset to kickoff after a 1.2 s delay while keeping the score; scene change
+  resets the score.
+- Goals: `|ball.pos.x| > 5120 && |ball.pos.y| < 893 && ball.pos.z < 642.775`; +X goal scores for
+  blue, -X for orange. Logged as `goal: blue N - M orange`.
+- Boost pads: 6 big (100 boost, radius 160 uu, respawn 10 s) + 28 small (12 boost, radius 100 uu,
+  respawn 4 s). Pickup only when `boost.amount < 100`.
+- Wall driving uses `try_stick_to_wall` in both worlds: a grounded car hitting a wall faster than
+  550 uu/s rides up it; slower/sideways bumps still slide and are blocked.
+- HUD in arena mode: `"BLU {b} - {o} ORG  Boost {boost}%  {speed} uu/s"` plus `"  SUP"` when
+  supersonic (<= 63 bytes).
+- Hidden test aid: add `arena` to `SKATE3_PLUGIN_TEST` (e.g. `arena drive`, `arena keys`,
+  `arena trace`) for arena world; omit it (or add `map`) for Skate 3 map mode. Tests use
+  `Game::new("arena")` and `map_game("")`.
+
+Arena collision has no curved corners yet (rectangular box) and no arena meshes yet (next phase).
+`ARENA_ORIGIN_M` must be added to all core->engine positions in arena mode (draws, camera, place).

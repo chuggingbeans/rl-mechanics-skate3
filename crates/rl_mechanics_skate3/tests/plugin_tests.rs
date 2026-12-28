@@ -6,7 +6,7 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
 use glam::Vec3;
 use rl_mechanics::consts::BALL_COLLISION_RADIUS_SOCCAR;
-use rl_mechanics::{CarHitbox, Units};
+use rl_mechanics::{CarHitbox, SoccarArena, Units};
 use rl_mechanics_skate3::game::*;
 use rl_mechanics_skate3::host::{Host, SweepHit};
 use rl_mechanics_skate3::*;
@@ -2072,6 +2072,183 @@ fn arena_starts_in_car_at_kickoff() {
     assert!(out.forward.iter().all(|v| v.is_finite()));
 }
 
+
+#[test]
+fn arena_drive_hits_ball() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    let mut drive = base.clone();
+    drive.keys[VK_W as usize] = 1;
+    drive.keys[VK_LBUTTON as usize] = 1;
+    for _ in 0..120 {
+        run(&mut game, &host, &drive);
+    }
+    let ball = game.ball().unwrap();
+    assert!(ball.vel.length() > 500.0 || ball.pos.x.abs() > 100.0, "ball should be hit: {:?}", ball);
+    let car = game.car().unwrap();
+    assert!(car.pos.x >= -SoccarArena::FIELD_HALF_LENGTH && car.pos.x <= SoccarArena::FIELD_HALF_LENGTH);
+}
+
+#[test]
+fn arena_wall_driving() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    // drive toward +X wall (outside goal width) and stick
+    let mut drive = base.clone();
+    drive.keys[VK_W as usize] = 1;
+    drive.keys[VK_LBUTTON as usize] = 1;
+    for _ in 0..180 {
+        run(&mut game, &host, &drive);
+    }
+    let car = game.car().unwrap();
+    assert!(car.pos.x <= SoccarArena::FIELD_HALF_LENGTH, "no penetration: {:?}", car.pos);
+    // may have stuck to wall; if grounded, up should be wall normal-ish
+    // no-input slide
+    let mut coast = base.clone();
+    for _ in 0..120 {
+        run(&mut game, &host, &coast);
+    }
+    let _ = game.car().unwrap();
+}
+
+#[test]
+fn arena_goal_scores_blue() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    // shoot ball into +X goal
+    game.set_ball(Vec3::new(5000.0, 0.0, 91.25), Vec3::new(2000.0, 0.0, 0.0));
+    for _ in 0..5 {
+        run(&mut game, &host, &base);
+    }
+    assert!(host.find("goal: blue 1 - 0 orange"), "logs: {:?}", host.logs());
+    // HUD updated
+    let out = run(&mut game, &host, &base);
+    assert!(out.hud.contains("BLU 1 - 0 ORG"), "hud: {}", out.hud);
+    // after delay, ball resets
+    for _ in 0..100 {
+        run(&mut game, &host, &base);
+    }
+    let ball = game.ball().unwrap();
+    assert!(ball.vel.length() < 1.0, "ball at rest: {:?}", ball);
+    assert!(ball.pos.x.abs() < 1.0 && ball.pos.y.abs() < 1.0, "ball centre: {:?}", ball.pos);
+    let car = game.car().unwrap();
+    assert!((car.pos - Vec3::new(-2048.0, 0.0, 0.0)).length() < 1.0, "car kickoff: {:?}", car.pos);
+}
+
+#[test]
+fn arena_goal_scores_orange() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    game.set_ball(Vec3::new(-5000.0, 0.0, 91.25), Vec3::new(-2000.0, 0.0, 0.0));
+    for _ in 0..5 {
+        run(&mut game, &host, &base);
+    }
+    assert!(host.find("goal: blue 0 - 1 orange"), "logs: {:?}", host.logs());
+}
+
+#[test]
+fn arena_goal_in_skater_mode_keeps_skater() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    // exit car
+    let mut f = base.clone();
+    f.keys[VK_F as usize] = 1;
+    run(&mut game, &host, &f);
+    assert!(!game.in_car());
+    game.set_ball(Vec3::new(5000.0, 0.0, 91.25), Vec3::new(2000.0, 0.0, 0.0));
+    for _ in 0..5 {
+        run(&mut game, &host, &base);
+    }
+    assert!(host.find("goal: blue 1 - 0 orange"), "logs: {:?}", host.logs());
+    for _ in 0..100 {
+        run(&mut game, &host, &base);
+    }
+    assert!(!game.in_car(), "skater stays on foot");
+}
+
+#[test]
+fn arena_boost_pad_pickup() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    // big pad at (3584, 2304, 0)
+    game.set_car(Vec3::new(3584.0, 2304.0, 0.0), 50.0);
+    run(&mut game, &host, &base);
+    let car = game.car().unwrap();
+    assert!(car.boost.amount > 50.0 && car.boost.amount <= 100.0, "boost increased: {}", car.boost.amount);
+    // no pickup when full
+    game.set_car(Vec3::new(3584.0, 2304.0, 0.0), 100.0);
+    let before = game.car().unwrap().boost.amount;
+    run(&mut game, &host, &base);
+    let after = game.car().unwrap().boost.amount;
+    assert_eq!(before, after, "no pickup when full");
+}
+
+#[test]
+fn arena_small_pad_pickup() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    // small pad at (1024,0,0) -> after mirroring (-1024,0)? Actually (1024,0) exists.
+    game.set_car(Vec3::new(1024.0, 0.0, 0.0), 0.0);
+    run(&mut game, &host, &base);
+    let car = game.car().unwrap();
+    assert!((car.boost.amount - 12.0).abs() < 1e-3, "small pad +12: {}", car.boost.amount);
+}
+
+#[test]
+fn arena_hud_fits_in_63_bytes() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    for _ in 0..30 {
+        let out = run(&mut game, &host, &base);
+        if game.in_car() {
+            assert!(out.hud.len() <= 63, "hud too long: {} {}", out.hud.len(), out.hud);
+        }
+    }
+    // force a SUP frame by driving
+    let mut drive = base.clone();
+    drive.keys[VK_W as usize] = 1;
+    drive.keys[VK_LBUTTON as usize] = 1;
+    for _ in 0..60 {
+        let out = run(&mut game, &host, &drive);
+        assert!(out.hud.len() <= 63, "hud too long: {} {}", out.hud.len(), out.hud);
+    }
+}
+
+#[test]
+fn arena_skater_ball_stays_in_arena() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    // exit car
+    let mut f = base.clone();
+    f.keys[VK_F as usize] = 1;
+    run(&mut game, &host, &f);
+    assert!(!game.in_car());
+    // give ball horizontal velocity
+    game.set_ball(Vec3::new(0.0, 0.0, 91.25), Vec3::new(1000.0, 500.0, 0.0));
+    for _ in 0..120 {
+        run(&mut game, &host, &base);
+    }
+    let ball = game.ball().unwrap();
+    assert!(ball.pos.z >= 91.25 - 5.0, "ball on floor: {:?}", ball.pos);
+    assert!(ball.pos.x.abs() <= SoccarArena::FIELD_HALF_LENGTH + 100.0, "inside arena: {:?}", ball.pos);
+}
 
 #[test]
 fn arena_exit_places_skater_on_floor() {

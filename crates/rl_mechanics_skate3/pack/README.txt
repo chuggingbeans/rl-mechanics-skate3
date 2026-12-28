@@ -85,3 +85,6 @@ every 0.5 s (PLUGIN rocket-league: ...). Build the pack with
   python crates/rl_mechanics_skate3/tools/build_pack.py --install <game>/gamedata/plugins
 Unsigned dev packs load when the folder is put in the game's plugins folder (the launcher imports
 only signed packs; a folder placed there by hand is left alone).
+
+World row: Rocket League arena (default) or Skate 3 map. In arena mode: F6 resets the ball to centre,
+F8 recovers the car to the kickoff spot, F/Enter or pad Share/Back exits to the skater on the arena floor.
