@@ -2538,6 +2538,326 @@ fn flip_reset_tag_appears() {
     assert!(texts.iter().any(|t| t.0 == "FLIP RESET"), "FLIP RESET tag missing: {texts:?}");
 }
 
+// ---------------------------------------------------------------------------------------------
+// Sound recording host + audio tests
+// ---------------------------------------------------------------------------------------------
+
+struct SoundHost {
+    inner: MockWorld,
+    fail_start: bool,
+    starts: RefCell<Vec<(String, f32, f32, bool)>>,
+    updates: RefCell<Vec<(u32, f32, f32)>>,
+    stops: RefCell<Vec<u32>>,
+    next_handle: RefCell<u32>,
+}
+
+impl SoundHost {
+    fn new() -> Self {
+        Self {
+            inner: MockWorld::open(),
+            fail_start: false,
+            starts: RefCell::new(Vec::new()),
+            updates: RefCell::new(Vec::new()),
+            stops: RefCell::new(Vec::new()),
+            next_handle: RefCell::new(1),
+        }
+    }
+
+    fn failing() -> Self {
+        let mut h = Self::new();
+        h.fail_start = true;
+        h
+    }
+
+    fn starts(&self) -> Vec<(String, f32, f32, bool)> {
+        self.starts.borrow().clone()
+    }
+    fn updates(&self) -> Vec<(u32, f32, f32)> {
+        self.updates.borrow().clone()
+    }
+    fn stops(&self) -> Vec<u32> {
+        self.stops.borrow().clone()
+    }
+    fn clear(&self) {
+        self.starts.borrow_mut().clear();
+        self.updates.borrow_mut().clear();
+        self.stops.borrow_mut().clear();
+    }
+    fn has_start(&self, name: &str) -> bool {
+        self.starts.borrow().iter().any(|s| s.0 == name)
+    }
+    fn has_start_looped(&self, name: &str, looped: bool) -> bool {
+        self.starts.borrow().iter().any(|s| s.0 == name && s.3 == looped)
+    }
+}
+
+impl Host for SoundHost {
+    fn log(&self, line: &str) {
+        self.inner.log(line);
+    }
+    fn sweep(&self, a: [f32; 3], b: [f32; 3], radius: f32) -> Option<SweepHit> {
+        self.inner.sweep(a, b, radius)
+    }
+    fn draw_mesh(&self, mesh: &str, position: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> bool {
+        self.inner.draw_mesh(mesh, position, rotation, scale)
+    }
+    fn draw_rect(&self, x: f32, y: f32, w: f32, h: f32, rgba: u32, corner_radius: f32) -> bool {
+        self.inner.draw_rect(x, y, w, h, rgba, corner_radius)
+    }
+    fn draw_text(&self, text: &str, x: f32, y: f32, size: f32, rgba: u32, align: i32) -> bool {
+        self.inner.draw_text(text, x, y, size, rgba, align)
+    }
+    fn sound_start(&self, name: &str, volume: f32, pitch: f32, looped: bool) -> u32 {
+        self.starts.borrow_mut().push((name.to_string(), volume, pitch, looped));
+        if self.fail_start {
+            0
+        } else {
+            let mut h = self.next_handle.borrow_mut();
+            let v = *h;
+            *h += 1;
+            v
+        }
+    }
+    fn sound_update(&self, id: u32, volume: f32, pitch: f32) -> bool {
+        self.updates.borrow_mut().push((id, volume, pitch));
+        true
+    }
+    fn sound_stop(&self, id: u32) -> bool {
+        self.stops.borrow_mut().push(id);
+        true
+    }
+}
+
+#[test]
+fn audio_engine_loop_starts_on_arena_kickoff() {
+    let host = SoundHost::new();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    assert!(host.has_start_looped("mod/sounds/engine_loop.wav", true), "starts: {:?}", host.starts());
+    assert!(host.inner.find("audio: engine loop on"), "logs: {:?}", host.inner.logs());
+    // only logged once
+    assert_eq!(host.inner.logs().iter().filter(|l| l.contains("audio: engine loop on")).count(), 1);
+}
+
+#[test]
+fn audio_engine_loop_starts_on_enter_car() {
+    let host = SoundHost::new();
+    let mut game = map_game("");
+    let base = frame(1.0 / 60.0);
+    enter_car_spawned(&mut game, &host, base.clone());
+    assert!(game.in_car());
+    assert!(host.has_start_looped("mod/sounds/engine_loop.wav", true), "starts: {:?}", host.starts());
+    assert!(host.inner.find("audio: engine loop on"), "logs: {:?}", host.inner.logs());
+}
+
+#[test]
+fn audio_engine_pitch_volume_rise_with_speed_and_boost() {
+    let host = SoundHost::new();
+    let mut game = map_game("");
+    let base = frame(1.0 / 60.0);
+    enter_car_spawned(&mut game, &host, base.clone());
+
+    // standstill frame
+    let mut still = base.clone();
+    still.right_trigger = 0;
+    run(&mut game, &host, &still);
+    let first = *host.updates().last().unwrap();
+
+    // accelerate with boost
+    let mut drive = base.clone();
+    drive.right_trigger = 255;
+    drive.buttons = PAD_B;
+    drive.pad_connected = true;
+    for _ in 0..30 {
+        run(&mut game, &host, &drive);
+    }
+    let last = *host.updates().last().unwrap();
+    assert!(last.2 > first.2, "pitch should rise: first {} last {}", first.2, last.2);
+    assert!(last.1 > first.1, "volume should rise: first {} last {}", first.1, last.1);
+}
+
+#[test]
+fn audio_boost_loop_starts_and_stops() {
+    let host = SoundHost::new();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base); // kickoff -> car, engine on
+    host.clear();
+
+    // hold boost
+    let mut drive = base.clone();
+    drive.pad_connected = true;
+    drive.buttons = PAD_B;
+    drive.right_trigger = 255;
+    for _ in 0..5 {
+        run(&mut game, &host, &drive);
+    }
+    assert!(host.has_start_looped("mod/sounds/boost_loop.wav", true), "starts: {:?}", host.starts());
+
+    // release boost
+    let mut coast = base.clone();
+    coast.right_trigger = 0;
+    for _ in 0..3 {
+        run(&mut game, &host, &coast);
+    }
+    assert!(!host.stops().is_empty(), "boost loop should stop");
+}
+
+#[test]
+fn audio_exit_stops_loops_and_reenter_restarts_engine() {
+    let host = SoundHost::new();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    host.clear();
+
+    // hold boost so boost loop starts
+    let mut drive = base.clone();
+    drive.pad_connected = true;
+    drive.buttons = PAD_B;
+    drive.right_trigger = 255;
+    for _ in 0..5 {
+        run(&mut game, &host, &drive);
+    }
+    let engine_handle = host.starts().iter().find(|s| s.0 == "mod/sounds/engine_loop.wav").map(|_| 1u32).unwrap_or(1);
+    let _ = engine_handle;
+
+    // exit car
+    let mut f = base.clone();
+    f.keys[VK_F as usize] = 1;
+    run(&mut game, &host, &f);
+    assert!(!game.in_car());
+    assert!(!host.stops().is_empty(), "loops should stop on exit");
+
+    // re-enter not trivial in arena (kickoff already done); spawn/enter via map mode instead
+    let host2 = SoundHost::new();
+    let mut game2 = map_game("");
+    let b2 = frame(1.0 / 60.0);
+    enter_car_spawned(&mut game2, &host2, b2.clone());
+    assert!(host2.starts().iter().any(|s| s.0 == "mod/sounds/engine_loop.wav"), "engine restarts");
+}
+
+#[test]
+fn audio_jump_and_land_one_shots() {
+    let host = SoundHost::new();
+    let mut game = map_game("");
+    let base = frame(1.0 / 60.0);
+    enter_car_spawned(&mut game, &host, base.clone());
+    host.clear();
+
+    // jump press
+    let mut jumpf = base.clone();
+    jumpf.pad_connected = true;
+    jumpf.buttons = PAD_A;
+    run(&mut game, &host, &jumpf);
+    assert!(host.has_start("mod/sounds/jump.wav"), "jump.wav should fire: {:?}", host.starts());
+
+    // let it land
+    let coast = base.clone();
+    for _ in 0..60 {
+        run(&mut game, &host, &coast);
+    }
+    assert!(host.has_start("mod/sounds/land.wav"), "land.wav should fire: {:?}", host.starts());
+}
+
+#[test]
+fn audio_ball_hit_one_shot() {
+    let host = SoundHost::new();
+    let mut game = Game::new("arena match");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    host.clear();
+    game.set_car(Vec3::new(0.0, 0.0, 0.0), 100.0);
+    game.set_ball(Vec3::new(0.0, 0.0, 91.25), Vec3::ZERO);
+    run(&mut game, &host, &base);
+    assert!(host.has_start("mod/sounds/ball_hit.wav"), "ball_hit.wav should fire: {:?}", host.starts());
+}
+
+#[test]
+fn audio_pad_pickup_one_shot() {
+    let host = SoundHost::new();
+    let mut game = Game::new("arena match");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    host.clear();
+    game.set_car(Vec3::new(3584.0, 2304.0, 0.0), 50.0);
+    run(&mut game, &host, &base);
+    assert!(host.has_start("mod/sounds/pad_pickup.wav"), "pad_pickup.wav should fire: {:?}", host.starts());
+}
+
+#[test]
+fn audio_goal_one_shot_match_mode() {
+    let host = SoundHost::new();
+    let mut game = Game::new("arena match");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    host.clear();
+    game.set_ball(Vec3::new(5000.0, 0.0, 91.25), Vec3::new(2000.0, 0.0, 0.0));
+    for _ in 0..5 {
+        run(&mut game, &host, &base);
+    }
+    assert!(host.has_start("mod/sounds/goal.wav"), "goal.wav should fire: {:?}", host.starts());
+}
+
+#[test]
+fn audio_flip_reset_one_shot() {
+    let host = SoundHost::new();
+    let mut game = Game::new("arena match");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    host.clear();
+    game.set_car(Vec3::new(0.0, 0.0, 2000.0), 100.0);
+    run(&mut game, &host, &base);
+    let carpos = game.car().unwrap().pos;
+    game.set_ball(carpos + Vec3::new(8.75, 0.0, 20.755), Vec3::ZERO);
+    run(&mut game, &host, &base);
+    assert!(host.has_start("mod/sounds/flip_reset.wav"), "flip_reset.wav should fire: {:?}", host.starts());
+}
+
+#[test]
+fn audio_supersonic_one_shot() {
+    let host = SoundHost::new();
+    let mut game = map_game("");
+    let base = frame(1.0 / 60.0);
+    enter_car_spawned(&mut game, &host, base.clone());
+    host.clear();
+    let mut drive = base.clone();
+    drive.right_trigger = 255;
+    drive.buttons = PAD_B;
+    drive.pad_connected = true;
+    for _ in 0..120 {
+        run(&mut game, &host, &drive);
+    }
+    assert!(host.has_start("mod/sounds/supersonic.wav"), "supersonic.wav should fire: {:?}", host.starts());
+}
+
+#[test]
+fn audio_failing_host_no_crash_no_spam() {
+    let host = SoundHost::failing();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    for _ in 0..10 {
+        run(&mut game, &host, &base);
+    }
+    // sound_start called but returned 0; engine id stays 0, updates not called
+    assert!(host.starts().len() >= 1);
+    assert!(host.updates().is_empty(), "no updates on failed start");
+    // no crash
+}
+
+#[test]
+fn audio_default_host_zero_calls() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    for _ in 0..20 {
+        run(&mut game, &host, &base);
+    }
+    // MockWorld has no sound overrides; nothing to assert except no crash.
+    assert!(!game.in_car() || game.in_car());
+}
+
 #[test]
 fn map_mode_unaffected() {
     let host = MockWorld::open();

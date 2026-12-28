@@ -701,7 +701,7 @@ impl Game {
             wheel_spin: 0.0,
             engine_loop_id: 0,
             boost_loop_id: 0,
-            last_sfx: [0.0; SFX_COUNT],
+            last_sfx: [-100.0; SFX_COUNT],
         }
     }
 
