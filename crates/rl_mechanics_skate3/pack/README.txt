@@ -22,7 +22,8 @@ are Rocket League's defaults for both.
   RMB / Cross (A) (Space in Classic) jump (hold for height; in the air = double jump / dodge)
   LMB / Circle (B) (Shift Classic)   boost
   Left Shift / Square (X) (C/Ctrl Classic) powerslide on the ground; free air roll with steer in the air
-  Q / E / pad air-roll binds         air roll left / right
+  Q / E / pad air-roll binds         directional air roll left / right (constant full roll while
+                                     held; left stick still pitches and yaws)
   right stick X                      camera swivel around the car (springs back when released)
   Space / Triangle (Y) (B Classic)   toggle ball cam
   F6 / D-pad Down                    reset the ball 2.6 m ahead of the car
@@ -42,6 +43,8 @@ PlayStation button first and the Xbox name in brackets (the same button position
   Ball Cam (Pad)         Triangle (Y) [default] / Cross (A) / Circle (B) / Square (X) / L1..R3 / D-pad
   Air Roll Left (Pad)    Unbound [default] / Cross (A) / Circle (B) / Square (X) / Triangle (Y) / L1..R3 / D-pad
   Air Roll Right (Pad)   Unbound [default] / Cross (A) / Circle (B) / Square (X) / Triangle (Y) / L1..R3 / D-pad
+                         (directional air roll: rolls at full rate while held, stick keeps pitch/yaw;
+                          e.g. move Boost to R1 and Powerslide to L1, then bind Circle / Square)
   Exit Car (Pad)         Share (Back) [default] / L3 (LS) / R3 (RS) / D-pad Down
   Keyboard               Rocket League [default] / Classic (plugin)
   Controller Deadzone    0.00..0.75 in 0.05 steps [default 0.20]

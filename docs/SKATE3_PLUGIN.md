@@ -126,9 +126,17 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
       of popping. The ball is drawn rolled by its spin. Smooth at display rates above the 120 Hz
       tick rate (300 fps with vsync off).
   * **Air roll** (`read_controls` / `simulate_tick`): core/RocketSim sign is +roll = roll right.
-    Free air roll (powerslide + left stick X in the air) uses `roll = steer` and sets yaw to 0 for
-    that stick (stick right rolls right, no corkscrew). Dedicated binds: Q / pad Air Roll Left =
-    roll left, E / pad Air Roll Right = roll right.
+    * **Directional air roll**: the `Air Roll Left (Pad)` and `Air Roll Right (Pad)` rows (default
+      Unbound like Rocket League; also `Q`/`E` on the RL keyboard layout) roll at full rate in
+      that direction while held, no stick needed. The other stick axes keep working: left stick Y
+      pitches and left stick X still yaws (tornado-style). A row's options are Unbound first, then
+      Cross (A), Circle (B), Square (X), Triangle (Y), L1 (LB), R1 (RB), L3 (LS), R3 (RS), D-pad
+      Up/Down/Left/Right.
+    * **Free air roll** (held powerslide + left stick X in the air, when no directional roll is
+      active) uses `roll = steer` and sets yaw to 0 for that stick (stick right rolls right, no
+      corkscrew).
+    * Wings/buttons that were the defaults freed up by rebinding (e.g. Boost Circle -> R1,
+      Powerslide Square -> L1) can then be used for Air Roll Left/Right, as in Rocket League.
   * **HUD**: `"<Car>  <speed> uu/s (<m/s>)  Boost <n>%[  SUPERSONIC]"` (â‰¤ 63 bytes).
   * **Pause / loss of control**: `held` stops ticks but keeps `possess` and the camera; `allowed=0`
     or `enabled=0` releases the car and places the skater; a new `scene` clears car and ball.
@@ -189,7 +197,7 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
 ## Tested
 
 * `cargo test -p rl_mechanics_skate3`: 5 unit tests (host adapter, ABI layout/table, settings rows
-  match the game option tables and RL defaults) + 29 integration tests with a fake flat-floor/arena
+  match the game option tables and RL defaults) + 30 integration tests with a fake flat-floor/arena
   world (incl. draw hook behaviour and old 56-byte host compatibility): skater default, spawn
   positions, enter range + instant enter, exit placement, model switch + settings (Dominus hitbox,
   start boost, camera FOV), pad + keyboard driving to 2300 uu/s with HUD and camera checks,
@@ -218,7 +226,9 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
   (pitching up through vertical drifts the camera heading < 12 deg) and
   air_roll_right_uses_stick_right_and_does_not_yaw (stick right + powerslide rolls right with up
   tilting to the car's right side, forward unchanged; Air Roll Left bind rolls left; E rolls
-  right).
+  right) and directional_air_roll_rolls_constantly_and_keeps_pitch_and_yaw (Boost R1, Powerslide
+  L1, Air Roll Right Circle as saved by the user: holding Circle alone rolls right at full rate
+  without boosting and keeps the heading; adding stick right then yaws while still rolling right).
   The framework `rl_mechanics` has its own terrain tests (52 tests + 2 doctests): climbing and
   descending a 20 degree slope aligned to its normal with gravity along it, jumping and landing
   back on the slope, climbing an 18 uu step and stepping down 12 uu, and landing through a host

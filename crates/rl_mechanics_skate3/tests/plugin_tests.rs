@@ -1119,6 +1119,48 @@ fn right_stick_swivels_the_camera_at_the_swivel_speed_and_springs_back() {
 }
 
 #[test]
+fn directional_air_roll_rolls_constantly_and_keeps_pitch_and_yaw() {
+    // Directional air roll (Air Roll Left/Right rows) with the bind layout saved by the user:
+    // Boost on R1, Powerslide on L1, Air Roll Right on Circle (index 2 in the row's list).
+    let host = MockWorld::open();
+    let mut base = frame(1.0 / 60.0);
+    base.pad_connected = true;
+    let mut game = Game::new("");
+    game.set_setting("boost_btn", 5); // R1
+    game.set_setting("powerslide_btn", 4); // L1
+    game.set_setting("air_roll_r_btn", 2); // Circle
+    enter_car_spawned(&mut game, &host, base.clone());
+    tap_button(&mut game, &host, base.clone(), PAD_A); // jump
+    let before = game.car().unwrap().clone();
+    let boost_before = before.boost.amount;
+
+    // Hold Circle: rolls right at full rate (no stick needed), no boost, heading unchanged.
+    let mut dar = base.clone();
+    dar.buttons = PAD_B; // Circle
+    for _ in 0..30 {
+        run(&mut game, &host, &dar);
+    }
+    let rolled = game.car().unwrap().clone();
+    assert!(!rolled.is_on_ground, "still airborne");
+    assert!(rolled.up().x < -0.2, "Circle (Air Roll Right) rolls right: up {:?}", rolled.up());
+    assert!(rolled.forward().dot(before.forward()) > 0.99, "pure directional roll keeps the heading: fwd {:?}", rolled.forward());
+    assert!(rolled.boost.amount >= boost_before, "Circle no longer boosts after Boost moved to R1: {} -> {}", boost_before, rolled.boost.amount);
+
+    // Stick right while holding Circle: directional roll keeps yaw, so the heading now turns
+    // (tornado-style), unlike free air roll which replaced yaw.
+    let mut tornado = dar.clone();
+    tornado.lx = 32767;
+    for _ in 0..18 {
+        run(&mut game, &host, &tornado);
+    }
+    let turned = game.car().unwrap().clone();
+    let heading_change = turned.forward().dot(rolled.forward());
+    assert!(heading_change < 0.98, "stick right yaws while directional air roll is held: fwd {:?} -> {:?}", rolled.forward(), turned.forward());
+    let roll_rate = turned.ang_vel.dot(turned.forward());
+    assert!(roll_rate < -0.5, "still rolling right while yawing (spin about forward, right = negative): {roll_rate} rad/s");
+}
+
+#[test]
 fn controller_keybinds_follow_the_settings() {
     let host = MockWorld::open();
     let mut base = frame(1.0 / 60.0);

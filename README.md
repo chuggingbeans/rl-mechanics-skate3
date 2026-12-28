@@ -69,7 +69,7 @@ so the defaults are Rocket League's PlayStation and Xbox defaults alike.
 | `RMB` / pad `Cross`/A (`Space` in Classic) | jump (hold for height; in air = double jump / dodge) |
 | `LMB` / pad `Circle`/B (`Shift` in Classic) | boost |
 | `Left Shift` / pad `Square`/X (`C`/`Ctrl` in Classic) | powerslide on the ground; free air roll with steer in the air |
-| `Q` / `E` / pad air-roll binds | air roll left / right |
+| `Q` / `E` / pad air-roll binds | directional air roll left / right (mod page rows Air Roll Left/Right (Pad), default Unbound like RL): full roll rate while held, stick still pitches/yaws |
 | right stick X | camera swivel around the car (springs back when released) |
 | `Space` / pad `Triangle`/Y (`B` in Classic) | toggle ball cam |
 | `F6` / D-pad Down | reset the ball 2.6 m ahead of the car |
@@ -118,8 +118,9 @@ Swivel Speed (**2.5**).
   landings and kerb step-ups; the car mesh eases its rotation on landing instead of popping.
   Horizontal FOV converted to vertical for the host; right-stick swivel about the car. HUD shows car
   name, speed in uu/s and m/s, boost % and `SUPERSONIC`.
-* **Air roll:** stick right + powerslide rolls right (no yaw corkscrew); Q / Air Roll Left rolls
-  left, E / Air Roll Right rolls right.
+* **Air roll:** both kinds — **directional** (Air Roll Left/Right rows in the mod settings, default
+  Unbound like RL, also Q/E): constant full-rate roll while held, stick keeps pitch and yaw
+  (tornado); and **free** (powerslide + stick in the air): stick right rolls right, no yaw corkscrew.
 
 ## Verified in Skate 3 CE
 
@@ -151,7 +152,7 @@ crates/rl_mechanics_skate3/          Rust cdylib + rlib (the plugin)
   src/abi.rs                         Skate 3 CE plugin ABI v1 structs + exported s3_plugin_api + callbacks (draw_mesh appended)
   src/host.rs                        Host trait over host->sweep/log, WorldAdapter (core CollisionWorld); Host::draw_mesh
   src/game.rs                        state machine: skater/car modes, spawning, enter/exit, ticks, camera, HUD, submit_draws()
-  tests/plugin_tests.rs              29 integration tests + 5 unit tests = 34 (incl. draw hook + old 56-byte host compat + settings/camera/keybind + camera lag/landing/vertical/air-roll + coasting/kerb/wall-slide/void-recovery tests)
+  tests/plugin_tests.rs              30 integration tests + 5 unit tests = 35 (incl. draw hook + old 56-byte host compat + settings/camera/keybind + camera lag/landing/vertical/air-roll (directional + free) + coasting/kerb/wall-slide/void-recovery tests)
   pack/                              info.json, thumb.png, README.txt staged into RocketLeague.sce
   tools/build_pack.py                release build (static CRT) -> dist/RocketLeague.sce + optional --install; copies .s3mesh too
   tools/blender_export_s3mesh.py     Blender: export a game static mesh (.s3mesh) + embedded PNG textures
@@ -161,7 +162,7 @@ docs/SKATE3_PLUGIN.md                design, ABI notes, implementation status, t
 ## Build & test
 
 ```bash
-cargo test -p rl_mechanics_skate3          # 5 unit + 29 integration tests = 34
+cargo test -p rl_mechanics_skate3          # 5 unit + 30 integration tests = 35
 python crates/rl_mechanics_skate3/tools/build_pack.py            # release DLL + dist/RocketLeague.sce
 ```
 
