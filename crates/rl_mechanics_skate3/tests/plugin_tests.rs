@@ -328,12 +328,12 @@ fn pad_spawn_enter_and_drive_with_hud_and_camera() {
     let g = game_pos(car.pos);
     assert!(g.z > 30.0, "travelled forward: {g:?}");
     assert!(g.y.abs() < 0.02, "on the floor: {g:?}");
-    // Rocket League default camera: 100 uu high, 270 uu back (+ (1-stiffness)*120 uu at max
-    // speed = 330 uu), FOV 90 horizontal -> ~58.7 deg vertical at 16:9, angled 3 deg down.
+    // Rocket League default camera: 100 uu high, 270 uu back, FOV 90 horizontal -> ~58.7 deg
+    // vertical at 16:9, angled 3 deg down.
     let focus = Vec3::from_array(out.focus);
     assert!((focus - g).length() < 0.25, "focus at the car (interpolated up to one tick behind): focus {focus:?} car {g:?}");
     assert!((out.eye[1] - (focus.y + 1.0)).abs() < 0.01, "camera 100 uu above: {:?} vs focus {:?}", out.eye, out.focus);
-    assert!((focus.z - out.eye[2] - 3.3).abs() < 0.05, "camera 270 + 60 uu behind at top speed: {:?} vs {:?}", out.eye, out.focus);
+    assert!((focus.z - out.eye[2] - 2.7).abs() < 0.05, "camera 270 uu behind: {:?} vs {:?}", out.eye, out.focus);
     assert!(out.eye[0].abs() < 0.01, "camera straight behind: {:?}", out.eye);
     let fwd = Vec3::from_array(out.forward);
     let angle_down = (-fwd.y).asin().to_degrees();
@@ -853,27 +853,230 @@ fn camera_settings_shape_the_chase_camera() {
     let expected_43 = 73.74f32; // 2 * atan(tan(45 deg) / (4/3))
     assert!((out.fov_y_degrees - expected_43).abs() < 0.05, "90 hFOV at 4:3 = {expected_43}: {}", out.fov_y_degrees);
 
-    // Stiffness: 0.0 lets the camera trail 120 uu further at top speed; 1.0 holds 270 uu.
+    // The camera distance is exactly the Distance row (stiffness only changes how fast the view
+    // swings behind the car, checked in the stiffness test below).
     game.set_setting("camera_distance", 4); // 270
     game.set_setting("camera_height", 4); // 100
     game.set_setting("camera_angle", 7); // -3
-    game.set_setting("camera_stiffness", 0); // 0.0
     let mut drive = base.clone();
     drive.pad_connected = true;
     drive.right_trigger = 255;
-    drive.buttons = PAD_B;
     let mut out = Output::default();
-    for _ in 0..120 {
+    for _ in 0..30 {
         out = run(&mut game, &host, &drive);
     }
     let focus = Vec3::from_array(out.focus);
-    assert!((focus.z - out.eye[2] - 3.9).abs() < 0.05, "stiffness 0 trails 270 + 120 uu: {}", focus.z - out.eye[2]);
-    game.set_setting("camera_stiffness", 10); // 1.0
-    for _ in 0..5 {
+    assert!((focus.z - out.eye[2] - 2.7).abs() < 0.05, "distance row holds 270 uu at speed: {}", focus.z - out.eye[2]);
+}
+
+/// Heading-angle gap (deg) between the camera's horizontal view and the car's horizontal forward.
+fn camera_yaw_gap_deg(game: &Game, out: &Output) -> f32 {
+    let cam = Units::STOCK.dir_from_engine_yup(out.forward);
+    let car = game.car().unwrap().forward();
+    let gap = cam.y.atan2(cam.x) - car.y.atan2(car.x);
+    let mut gap = gap % std::f32::consts::TAU;
+    if gap > std::f32::consts::PI {
+        gap -= std::f32::consts::TAU;
+    } else if gap < -std::f32::consts::PI {
+        gap += std::f32::consts::TAU;
+    }
+    gap.to_degrees()
+}
+
+#[test]
+fn camera_heading_swings_behind_the_car_with_stiffness() {
+    // Identical drive + hard right turn with Stiffness 0.0 (loose) and 1.0 (locked): the loose
+    // camera lags well behind the car's heading in the turn, the stiff one stays near it, and
+    // both settle behind the car once the car straightens out.
+    let turn_lag = |stiffness: u32| -> f32 {
+        let host = MockWorld::open();
+        let mut game = Game::new("");
+        let mut base = frame(1.0 / 60.0);
+        base.pad_connected = true;
+        enter_car_spawned(&mut game, &host, base.clone());
+        game.set_setting("camera_stiffness", stiffness);
+        let mut drive = base.clone();
+        drive.right_trigger = 255;
+        for _ in 0..90 {
+            run(&mut game, &host, &drive);
+        }
+        let mut turn = drive.clone();
+        turn.lx = 32767; // full right
+        let mut out = Output::default();
+        for _ in 0..24 {
+            out = run(&mut game, &host, &turn);
+        }
+        camera_yaw_gap_deg(&game, &out)
+    };
+    let loose = turn_lag(0).abs();
+    let stiff = turn_lag(10).abs();
+    assert!(loose > 15.0, "stiffness 0.0 lags behind a hard turn: {loose:.1} deg");
+    assert!(stiff < 5.0, "stiffness 1.0 stays locked behind the car: {stiff:.1} deg");
+    assert!(loose - stiff > 10.0, "loose lags much more than stiff: {loose:.1} vs {stiff:.1} deg");
+
+    // Straighten out: the loose camera catches up and settles behind the car.
+    let host = MockWorld::open();
+    let mut game = Game::new("");
+    let mut base = frame(1.0 / 60.0);
+    base.pad_connected = true;
+    enter_car_spawned(&mut game, &host, base.clone());
+    game.set_setting("camera_stiffness", 10);
+    let mut drive = base.clone();
+    drive.right_trigger = 255;
+    for _ in 0..90 {
+        run(&mut game, &host, &drive);
+    }
+    let mut turn = drive.clone();
+    turn.lx = 32767;
+    for _ in 0..24 {
+        run(&mut game, &host, &turn);
+    }
+    game.set_setting("camera_stiffness", 0);
+    let mut out = Output::default();
+    for _ in 0..90 {
         out = run(&mut game, &host, &drive);
     }
-    let focus = Vec3::from_array(out.focus);
-    assert!((focus.z - out.eye[2] - 2.7).abs() < 0.05, "stiffness 1 holds 270 uu: {}", focus.z - out.eye[2]);
+    let gap = camera_yaw_gap_deg(&game, &out);
+    assert!(gap.abs() < 2.0, "loose camera settles behind the car on a straight: {gap:.1} deg");
+}
+
+#[test]
+fn camera_glides_through_landings_and_kerbs_instead_of_snapping() {
+    let host = MockWorld::open();
+    let mut base = frame(1.0 / 60.0);
+    base.pad_connected = true;
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+
+    // Jump straight up and hold: the camera anchor follows the height with a smoothed lag, so
+    // relative to the car the eye sits slightly low while rising, and above it while falling.
+    let mut jump = base.clone();
+    jump.buttons = PAD_A;
+    let mut out = Output::default();
+    let mut min_gap = f32::MAX;
+    for _ in 0..24 {
+        out = run(&mut game, &host, &jump);
+        let car = game.car().unwrap();
+        let car_y = game_pos(car.pos).y;
+        min_gap = min_gap.min(out.eye[1] - (car_y + 1.0));
+    }
+    let car = game.car().unwrap().clone();
+    assert!(!car.is_on_ground, "airborne after holding jump");
+    assert!(min_gap < -0.05, "rising: camera height lags below the car: min gap {min_gap}");
+
+    // Let go and fall to the ground: catch the landing frame.
+    let mut landed = None;
+    let mut was_air = true;
+    for _ in 0..240 {
+        out = run(&mut game, &host, &base);
+        let car = game.car().unwrap().clone();
+        let car_y = game_pos(car.pos).y;
+        if car.is_on_ground && was_air {
+            landed = Some((car_y, out.eye[1]));
+            break;
+        }
+        was_air = !car.is_on_ground;
+    }
+    let (car_y, eye_y) = landed.expect("landed");
+    // On the landing frame the view has NOT snapped to the floor with the car: the anchor is
+    // still gliding down from the fall (it sits a little above the car's resting camera height).
+    assert!(eye_y > car_y + 1.0 + 0.02, "landing did not snap the camera down: eye {} vs resting {}", eye_y, car_y + 1.0);
+    assert!(eye_y < car_y + 1.0 + 0.5, "the lag stays small: eye {} vs resting {}", eye_y, car_y + 1.0);
+    // It settles to the exact resting height shortly after.
+    for _ in 0..45 {
+        out = run(&mut game, &host, &base);
+    }
+    let car = game.car().unwrap().clone();
+    let car_y = game_pos(car.pos).y;
+    assert!((out.eye[1] - (car_y + 1.0)).abs() < 0.01, "camera settles at car + height: eye {} car {}", out.eye[1], car_y + 1.0);
+}
+
+#[test]
+fn camera_stays_stable_when_the_car_is_vertical_in_the_air() {
+    // Pitch the car nose-up to (and past) vertical in the air: the camera heading must stay
+    // continuous (no 180 degree flip) and keep tracking the car when it tilts back.
+    let host = MockWorld::open();
+    let mut base = frame(1.0 / 60.0);
+    base.pad_connected = true;
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    // Jump, then hold full down-stick (RL: stick down = pitch nose up).
+    tap_button(&mut game, &host, base.clone(), PAD_A);
+    let mut pitch_up = base.clone();
+    pitch_up.ly = -32767;
+    let mut out: Output;
+    let mut held_yaw: Option<f32> = None;
+    let mut max_fwd_z = 0.0f32;
+    for _ in 0..48 {
+        out = run(&mut game, &host, &pitch_up);
+        let fwd = game.car().unwrap().forward();
+        max_fwd_z = max_fwd_z.max(fwd.z);
+        let cam = Units::STOCK.dir_from_engine_yup(out.forward);
+        let cam_yaw = cam.y.atan2(cam.x);
+        if fwd.z > 0.98 {
+            match held_yaw {
+                None => held_yaw = Some(cam_yaw),
+                Some(h) => {
+                    let d = (cam_yaw - h).abs();
+                    let d = d.min(std::f32::consts::TAU - d);
+                    assert!(d.to_degrees() < 12.0, "camera heading stays steady while the car is vertical: drift {:.1} deg", d.to_degrees());
+                }
+            }
+        }
+    }
+    assert!(max_fwd_z > 0.95, "car pitched up through vertical: max forward.z {max_fwd_z}");
+}
+
+#[test]
+fn air_roll_right_uses_stick_right_and_does_not_yaw() {
+    let host = MockWorld::open();
+    let mut base = frame(1.0 / 60.0);
+    base.pad_connected = true;
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    tap_button(&mut game, &host, base.clone(), PAD_A); // jump (car faces +Z game = +Y core)
+    let before = game.car().unwrap().clone();
+    // Default controls: hold Square/X (powerslide = free air roll) + right stick... left stick right.
+    let mut roll = base.clone();
+    roll.buttons = PAD_X;
+    roll.lx = 32767;
+    for _ in 0..24 {
+        run(&mut game, &host, &roll);
+    }
+    let car = game.car().unwrap().clone();
+    assert!(!car.is_on_ground, "still airborne");
+    let fwd = car.forward();
+    // Facing +Y core, right = -X core: rolling right tilts up toward -X; no yaw, so forward unchanged.
+    assert!(car.up().x < -0.2, "stick right + powerslide rolls right (up tilts to the car's right): up {:?}", car.up());
+    assert!(fwd.dot(before.forward()) > 0.98, "free air roll does not also yaw the car: fwd {:?} vs {:?}", fwd, before.forward());
+    assert!(car.up().y.abs() < 0.1, "no corkscrew: up {:?}", car.up());
+
+    // Dedicated Air Roll Left bind (LB): rolls left (up tilts to +X core for this heading).
+    let host = MockWorld::open();
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    game.set_setting("air_roll_l_btn", 5); // LB
+    tap_button(&mut game, &host, base.clone(), PAD_A);
+    let mut left = base.clone();
+    left.buttons = PAD_LB;
+    for _ in 0..24 {
+        run(&mut game, &host, &left);
+    }
+    let car = game.car().unwrap().clone();
+    assert!(car.up().x > 0.2, "Air Roll Left tilts up toward the car's left: up {:?}", car.up());
+
+    // E = air roll right on the keyboard (RL layout): rolls right.
+    let host = MockWorld::open();
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    tap_button(&mut game, &host, base.clone(), PAD_A);
+    let mut e = base.clone();
+    e.keys[VK_E as usize] = 1;
+    for _ in 0..24 {
+        run(&mut game, &host, &e);
+    }
+    let car = game.car().unwrap().clone();
+    assert!(car.up().x < -0.2, "E rolls right: up {:?}", car.up());
 }
 
 #[test]

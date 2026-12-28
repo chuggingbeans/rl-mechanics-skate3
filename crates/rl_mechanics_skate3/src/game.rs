@@ -493,6 +493,16 @@ pub struct Game {
     ball_cam: bool,
     /// Camera swivel offset around the car (rad, + = right); springs back to 0 on release.
     cam_swivel: f32,
+    /// Camera chase state: horizontal orbit heading (unit vector pointing from the camera toward
+    /// the car / view direction), vertically smoothed anchor (core uu), and whether it has snapped
+    /// behind the car since entering (otherwise the next camera frame snaps, no swing).
+    cam_dir: Vec3,
+    cam_anchor: Vec3,
+    cam_ready: bool,
+    /// Drawn orientation of the driven car: eases toward the physics orientation so a landing
+    /// (which snaps the physics car upright to the ground normal) does not pop the mesh.
+    visual_rot: Quat,
+    visual_rot_ready: bool,
     /// Diagnostics: `SKATE3_PLUGIN_TEST="trace"` logs the car state + controls every 0.25 s in
     /// normal play too (and the test scripts trace automatically).
     trace: bool,
@@ -551,6 +561,11 @@ impl Game {
             exit_requested: false,
             ball_cam: settings.ball_cam_on(),
             cam_swivel: 0.0,
+            cam_dir: Vec3::X,
+            cam_anchor: Vec3::ZERO,
+            cam_ready: false,
+            visual_rot: Quat::IDENTITY,
+            visual_rot_ready: false,
             trace,
             next_trace: 0.25,
             last_controls: CarControls::default(),
@@ -720,7 +735,7 @@ impl Game {
             self.trace_line(host);
         }
         // Meshes the host draws (when the game has the appended draw hook; older games ignore them).
-        self.submit_draws(host);
+        self.submit_draws(host, frame);
         self.update_edges(frame);
     }
 
@@ -798,7 +813,7 @@ impl Game {
 
     /// Queue this frame's meshes with the host's draw hook: the parked/driven car and the ball, in
     /// any mode, in the game frame (metres, +Y up; car pose from `Units`; ball rolled by its spin).
-    fn submit_draws(&self, host: &dyn Host) {
+    fn submit_draws(&mut self, host: &dyn Host, frame: &FrameInput) {
         let units = Units::STOCK;
         if let Some(car) = &self.car {
             // In the car, draw at the same interpolated pose as the camera (prev/cur tick + the
@@ -810,8 +825,24 @@ impl Game {
             } else {
                 (car.pos, car.rot)
             };
+            // Ease the drawn orientation toward the physics one while driving: a landing snaps
+            // the physics car upright to the ground normal in one tick, and the mesh should settle
+            // into it instead of popping. (Parked on skater mode it is drawn exactly.)
+            let draw_rot = if self.mode == Mode::Car {
+                if !self.visual_rot_ready {
+                    self.visual_rot = rot_core;
+                    self.visual_rot_ready = true;
+                } else {
+                    let dt = frame.seconds.clamp(0.0, 0.1) as f32;
+                    let blend = 1.0 - (-Self::DRAW_ROT_RATE * dt).exp();
+                    self.visual_rot = self.visual_rot.slerp(rot_core, blend).normalize();
+                }
+                self.visual_rot
+            } else {
+                rot_core
+            };
             let pos = units.pos_to_engine_yup(pos_core);
-            let q = units.rot_to_engine_yup(rot_core);
+            let q = units.rot_to_engine_yup(draw_rot);
             let mesh = match self.car_kind {
                 CarChoice::Octane => MODEL_CAR_OCTANE,
                 CarChoice::Dominus => MODEL_CAR_DOMINUS,
@@ -857,6 +888,8 @@ impl Game {
         self.exit_requested = false;
         self.ball_cam = self.settings.ball_cam_on();
         self.cam_swivel = 0.0;
+        self.cam_ready = false;
+        self.visual_rot_ready = false;
         self.next_trace = self.clock + 0.25;
         self.last_hit = None;
         self.last_controls = CarControls::default();
@@ -1008,18 +1041,19 @@ impl Game {
             || (buttons & self.settings.powerslide_mask()) != 0;
 
         // Dedicated air roll: Q (left) / E (right) and the pad's Air Roll Left/Right binds.
+        // Core/RocketSim sign: +roll rolls right (the car's up tilts toward its right side).
         let mut roll = 0.0f32;
         if frame.key(VK_Q) {
-            roll += 1.0;
+            roll -= 1.0;
         }
         if frame.key(VK_E) {
-            roll -= 1.0;
-        }
-        if (buttons & self.settings.air_roll_l_mask()) != 0 {
             roll += 1.0;
         }
-        if (buttons & self.settings.air_roll_r_mask()) != 0 {
+        if (buttons & self.settings.air_roll_l_mask()) != 0 {
             roll -= 1.0;
+        }
+        if (buttons & self.settings.air_roll_r_mask()) != 0 {
+            roll += 1.0;
         }
         c.roll = roll.clamp(-1.0, 1.0);
         c
@@ -1187,6 +1221,8 @@ impl Game {
         self.test_controls = None;
         self.ball_cam = self.settings.ball_cam_on();
         self.cam_swivel = 0.0;
+        self.cam_ready = false;
+        self.visual_rot_ready = false;
         let g = Units::STOCK.pos_to_engine_yup(pos);
         self.say(
             host,
@@ -1319,6 +1355,8 @@ impl Game {
             self.cur_car = (pos, rot);
             self.prev_car = (pos, rot);
             self.last_ground = (pos, rot);
+            self.cam_ready = false;
+            self.visual_rot_ready = false;
             self.say(
                 host,
                 format!(
@@ -1339,6 +1377,8 @@ impl Game {
             self.air_time = 0.0;
             self.cur_car = (pos, rot);
             self.prev_car = (pos, rot);
+            self.cam_ready = false;
+            self.visual_rot_ready = false;
             let g = Units::STOCK.pos_to_engine_yup(pos);
             self.say(
                 host,
@@ -1412,10 +1452,12 @@ impl Game {
         let start_rot = car.rot;
         let tick_cfg = self.tick_config();
 
-        // Rocket League's default free air roll: powerslide + steer while airborne rolls the car.
+        // Rocket League's default free air roll: powerslide + steer while airborne rolls the car
+        // right for stick right, replacing yaw for that stick (roll +steer; no yaw twist with it).
         let mut tick_controls = *controls;
         if !car.is_on_ground && tick_controls.handbrake && tick_controls.roll == 0.0 && tick_controls.steer != 0.0 {
-            tick_controls.roll = -tick_controls.steer;
+            tick_controls.roll = tick_controls.steer;
+            tick_controls.yaw = 0.0;
         }
 
         // --- car ---
@@ -1629,6 +1671,19 @@ impl Game {
     /// 120 Hz = 12 rad/s: a 45° hit lines up with the wall in about 0.07 s).
     const HULL_SCRAPE_TURN_RAD: f32 = 0.10;
 
+    /// Camera heading follow rate at Stiffness 0.0 and 1.0 (1/s): 0 = loose, slow swing behind
+    /// the car; 1 = locked to it. Default stiffness 0.5 gives ~10/s (about a 0.1 s catch-up).
+    const CAMERA_FOLLOW_RATE_MIN: f32 = 1.5;
+    const CAMERA_FOLLOW_RATE_MAX: f32 = 40.0;
+    /// Vertical camera anchor smoothing rate (1/s): eases the view through landings and steps.
+    const CAM_VERTICAL_RATE: f32 = 22.0;
+    /// A vertical jump larger than this (core uu, 3 m: recovery / teleport) snaps the camera anchor
+    /// instead of gliding, so the view does not swoop across the map.
+    const CAM_TELEPORT_SNAP_UU: f32 = 300.0;
+    /// Drawn car orientation follow rate (1/s): a landing snaps the physics orientation upright
+    /// in one tick; the mesh eases into it over ~0.1 s.
+    const DRAW_ROT_RATE: f32 = 18.0;
+
     /// Chase camera + HUD + skater-streaming follow for the current frame.
     fn fill_car_output(&mut self, _host: &dyn Host, frame: &FrameInput, out: &mut Output) {
         let Some(car) = self.car.as_ref() else { return };
@@ -1637,35 +1692,74 @@ impl Game {
         let alpha = (self.accumulator / dt).clamp(0.0, 1.0) as f32;
         let pos = self.prev_car.0.lerp(self.cur_car.0, alpha);
         let rot = self.prev_car.1.slerp(self.cur_car.1, alpha);
+        let frame_dt = frame.seconds.clamp(0.0, 0.1) as f32;
 
         // --- Rocket League camera: car cam or ball cam, with the Camera settings applied ---
-        let mut horiz = rot * Vec3::X;
-        horiz.z = 0.0;
-        let horiz = if horiz.length_squared() > 1e-4 { horiz.normalize() } else { Vec3::X };
+        // Car heading = forward projected on the horizontal plane. When the car points (nearly)
+        // straight up/down the projection is too short to use, so the camera keeps its current
+        // heading until the car tilts away again (no snap / flip through vertical).
+        let fwd3 = rot * Vec3::X;
+        let flat = Vec3::new(fwd3.x, fwd3.y, 0.0);
+        let car_heading = if flat.length_squared() > 0.04 { Some(flat.normalize()) } else { None };
 
-        // Ball cam (when toggled on and a ball exists): trail the car on the line to the ball and
-        // look at the ball. Car cam: trail the car's heading.
+        // Orbit target: ball cam (toggled on and a ball exists) puts the camera opposite the ball
+        // and looks at it; car cam trails the car's heading. `target_dir` is the horizontal
+        // direction the view should point (camera → car / ball).
         let ball_target = if self.ball_cam { self.ball.as_ref().map(|b| b.pos) } else { None };
-        let (mut dir, aim_at) = match ball_target {
+        let target_dir = match ball_target {
             Some(ball_pos) => {
-                let mut to_ball = ball_pos - pos;
-                to_ball.z = 0.0;
-                let d = if to_ball.length_squared() > 1e-4 { to_ball.normalize() } else { horiz };
-                (d, Some(ball_pos))
+                let to_ball = Vec3::new(ball_pos.x - pos.x, ball_pos.y - pos.y, 0.0);
+                if to_ball.length_squared() > 1.0 { Some(to_ball.normalize()) } else { car_heading }
             }
-            None => (horiz, None),
+            None => car_heading,
         };
+
+        // Stiffness: how quickly the camera heading swings behind its target — 0.0 swings loosely
+        // and slowly, 1.0 is locked to the car. Exponential approach on the heading angle.
+        let stiffness = self.settings.camera_stiffness_value().clamp(0.0, 1.0);
+        let follow_rate = Self::CAMERA_FOLLOW_RATE_MIN
+            + (Self::CAMERA_FOLLOW_RATE_MAX - Self::CAMERA_FOLLOW_RATE_MIN) * stiffness * stiffness;
+        let mut cam_dir = self.cam_dir;
+        let mut anchor = self.cam_anchor;
+        if !self.cam_ready {
+            // Entering the car / recovering / scene reset: snap behind the target, no swing.
+            cam_dir = target_dir.or(car_heading).unwrap_or(Vec3::X);
+            anchor = pos;
+            self.cam_ready = true;
+        } else {
+            if let Some(target) = target_dir {
+                let angle = (cam_dir.x * target.y - cam_dir.y * target.x).atan2(cam_dir.dot(target));
+                if angle.abs() > 1e-5 {
+                    let step = angle * (1.0 - (-follow_rate * frame_dt).exp());
+                    let (s, c) = step.sin_cos();
+                    cam_dir = Vec3::new(cam_dir.x * c - cam_dir.y * s, cam_dir.x * s + cam_dir.y * c, 0.0);
+                }
+                cam_dir = if cam_dir.length_squared() > 1e-6 { cam_dir.normalize() } else { target };
+            }
+            // Horizontal follow is direct (no lag at speed); vertically the anchor eases toward
+            // the car so landings, drops and kerb step-ups glide instead of snapping the view.
+            anchor.x = pos.x;
+            anchor.y = pos.y;
+            let dz = pos.z - anchor.z;
+            if dz.abs() > Self::CAM_TELEPORT_SNAP_UU {
+                anchor.z = pos.z;
+            } else {
+                anchor.z += dz * (1.0 - (-Self::CAM_VERTICAL_RATE * frame_dt).exp());
+            }
+        }
+        self.cam_dir = cam_dir;
+        self.cam_anchor = anchor;
+        let horiz = car_heading.unwrap_or(cam_dir);
+
         // Right-stick swivel turns the camera around the car (+ = look right).
+        let mut dir = cam_dir;
         if self.cam_swivel != 0.0 {
             dir = Quat::from_rotation_z(self.cam_swivel) * dir;
         }
-        // Stiffness: lower values let the camera trail further back at speed.
-        let speed_frac = (car.vel.length() / self.cfg.car_max_speed).clamp(0.0, 1.0);
-        let stiffness = self.settings.camera_stiffness_value().clamp(0.0, 1.0);
-        let distance = self.settings.camera_distance_value() + (1.0 - stiffness) * 120.0 * speed_frac;
+        let distance = self.settings.camera_distance_value();
         let height = self.settings.camera_height_value();
-        let eye_core = pos + Vec3::Z * height - dir * distance;
-        let fwd_core = match aim_at {
+        let eye_core = anchor + Vec3::Z * height - dir * distance;
+        let fwd_core = match ball_target {
             Some(ball_pos) => (ball_pos - eye_core).normalize_or_zero(),
             None => {
                 // Camera Angle: negative values tilt the view down (-3 = 3 degrees below level).
@@ -1673,7 +1767,7 @@ impl Game {
                 dir * down.cos() - Vec3::Z * down.sin()
             }
         };
-        let fwd_core = if fwd_core.length_squared() > 1e-6 { fwd_core.normalize() } else { horiz };
+        let fwd_core = if fwd_core.length_squared() > 1e-6 { fwd_core.normalize() } else { dir };
         // Rocket League FOV is horizontal; the host takes the vertical FOV for the view's aspect.
         let aspect = if frame.aspect.is_finite() && frame.aspect > 0.1 { frame.aspect } else { 16.0 / 9.0 };
         let hfov_half = self.settings.camera_fov_value().to_radians() * 0.5;

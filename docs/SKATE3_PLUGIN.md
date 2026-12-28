@@ -103,15 +103,32 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
       in the air over a drop; park the car (zero velocity), `possess = 0`. (Pad `Y` now toggles
       ball cam in the car; on foot `Y` still enters.)
   * **Camera**: Rocket League chase/ball camera from the interpolated car pose (previous/current
-    tick + accumulator fraction): `eye = car + height up - heading * distance`, look target is the
-    car (car cam) or the ball (ball cam, when toggled on and a ball exists); unit forward, vertical
-    FOV from the horizontal FOV row. Heading is the car's flattened forward (car cam) or the
-    horizontal car->ball direction (ball cam); right-stick swivel rotates it about the car.
-    Stiffness trails the camera further back at speed by `(1 - stiffness) * 120 uu * (speed / 2300)`.
-    Car cam forward is level tilted down by `|angle|` degrees (default 3). `focus` is the car
-    position in game metres. The camera stays horizontal (no roll/pitch from car rotation). The
-    car mesh is drawn (`submit_draws`) at the same interpolated pose as the camera, so it moves
-    smoothly at display rates above the 120 Hz tick rate (300 fps with vsync off).
+    tick + accumulator fraction), stateful:
+    * `eye = anchor + height up - heading * distance`, look target is the car (car cam) or the
+      ball (ball cam, when toggled on and a ball exists); unit forward, vertical FOV from the
+      horizontal FOV row; `focus` is the car position in game metres. Car cam forward is level
+      tilted down by `|angle|` degrees (default 3). The camera stays horizontal (no roll/pitch
+      from car rotation).
+    * **Heading** is a unit horizontal vector that swings behind its target: the car's flattened
+      forward (car cam) or the horizontal car->ball direction (ball cam). It turns with an
+      exponential approach whose rate is the Stiffness row: `1.5 + 38.5 * stiffness^2` per second
+      (stiffness 0 = loose ~0.7 s swing, default 0.5 = ~0.09 s, 1.0 = locked). Toggling ball cam
+      swings around smoothly instead of snapping. When the car points within ~11 degrees of
+      straight up/down the flattened forward is unusable and the heading is held (no flip through
+      vertical). Right-stick swivel rotates the heading about the car and springs back; Swivel
+      Speed is unchanged (default 2.5 = 150 deg/s).
+    * **Anchor**: horizontal follow is direct (the car stays put on screen at speed); vertical
+      follow eases at 22/s (and snaps only on >3 m jumps such as recovery), so landings, drops
+      and kerb step-ups do not snap the view.
+    * **Drawn car** (`submit_draws`): at the same interpolated position as the camera, with the
+      orientation eased toward the physics one at 18/s while driving: a landing snaps the physics
+      car upright to the ground normal in one tick, and the mesh settles into it (~0.1 s) instead
+      of popping. The ball is drawn rolled by its spin. Smooth at display rates above the 120 Hz
+      tick rate (300 fps with vsync off).
+  * **Air roll** (`read_controls` / `simulate_tick`): core/RocketSim sign is +roll = roll right.
+    Free air roll (powerslide + left stick X in the air) uses `roll = steer` and sets yaw to 0 for
+    that stick (stick right rolls right, no corkscrew). Dedicated binds: Q / pad Air Roll Left =
+    roll left, E / pad Air Roll Right = roll right.
   * **HUD**: `"<Car>  <speed> uu/s (<m/s>)  Boost <n>%[  SUPERSONIC]"` (â‰¤ 63 bytes).
   * **Pause / loss of control**: `held` stops ticks but keeps `possess` and the camera; `allowed=0`
     or `enabled=0` releases the car and places the skater; a new `scene` clears car and ball.
@@ -172,7 +189,7 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
 ## Tested
 
 * `cargo test -p rl_mechanics_skate3`: 5 unit tests (host adapter, ABI layout/table, settings rows
-  match the game option tables and RL defaults) + 25 integration tests with a fake flat-floor/arena
+  match the game option tables and RL defaults) + 29 integration tests with a fake flat-floor/arena
   world (incl. draw hook behaviour and old 56-byte host compatibility): skater default, spawn
   positions, enter range + instant enter, exit placement, model switch + settings (Dominus hitbox,
   start boost, camera FOV), pad + keyboard driving to 2300 uu/s with HUD and camera checks,
@@ -192,7 +209,16 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
   scraping at ~4.0 m, slides > 3 m along the wall and keeps > 300 uu/s), and
   driving_off_the_map_edge_recovers_within_about_a_second_not_seconds_of_falling (a cliff world
   with the void beyond: recovery fires within 2.7 s of spawning and puts the car back on the last
-  ground at the edge).
+  ground at the edge), camera_heading_swings_behind_the_car_with_stiffness (hard right turn: the
+  loose stiffness 0.0 camera lags > 15 deg behind the heading, stiffness 1.0 stays within 5 deg,
+  and the loose camera settles within 2 deg behind the car on a straight),
+  camera_glides_through_landings_and_kerbs_instead_of_snapping (the eye lags below the car while
+  rising, sits above the resting camera height on the landing frame instead of snapping to the
+  floor, and settles to car + height shortly after), camera_stays_stable_when_the_car_is_vertical_in_the_air
+  (pitching up through vertical drifts the camera heading < 12 deg) and
+  air_roll_right_uses_stick_right_and_does_not_yaw (stick right + powerslide rolls right with up
+  tilting to the car's right side, forward unchanged; Air Roll Left bind rolls left; E rolls
+  right).
   The framework `rl_mechanics` has its own terrain tests (52 tests + 2 doctests): climbing and
   descending a 20 degree slope aligned to its normal with gravity along it, jumping and landing
   back on the slope, climbing an 18 uu step and stepping down 12 uu, and landing through a host

@@ -111,10 +111,15 @@ Swivel Speed (**2.5**).
 * **Enter/exit:** the skater is untouched in skater mode; entering takes over the view/camera and
   hides the skater (game `possess`, no animation); exiting puts the skater on free ground beside
   the car (probed with the host sweep), parks the car and hands the view back.
-* **Camera & HUD:** Rocket League chase/ball camera from the interpolated car pose (eye = car +
-  height up − heading × distance; stiffness trails extra distance at speed; horizontal FOV
-  converted to vertical for the host; right-stick swivel; ball cam aims at the ball when toggled),
-  HUD shows car name, speed in uu/s and m/s, boost % and `SUPERSONIC`.
+* **Camera & HUD:** Rocket League chase/ball camera from the interpolated car pose (eye = anchor +
+  height up − heading × distance). The camera heading swings behind the car (or the car→ball line
+  in ball cam) with the **Stiffness** row (0 = loose, 1 = locked), holds steady while the car is
+  vertical, and ball cam transitions swing instead of snapping; the vertical follow eases through
+  landings and kerb step-ups; the car mesh eases its rotation on landing instead of popping.
+  Horizontal FOV converted to vertical for the host; right-stick swivel about the car. HUD shows car
+  name, speed in uu/s and m/s, boost % and `SUPERSONIC`.
+* **Air roll:** stick right + powerslide rolls right (no yaw corkscrew); Q / Air Roll Left rolls
+  left, E / Air Roll Right rolls right.
 
 ## Verified in Skate 3 CE
 
@@ -146,7 +151,7 @@ crates/rl_mechanics_skate3/          Rust cdylib + rlib (the plugin)
   src/abi.rs                         Skate 3 CE plugin ABI v1 structs + exported s3_plugin_api + callbacks (draw_mesh appended)
   src/host.rs                        Host trait over host->sweep/log, WorldAdapter (core CollisionWorld); Host::draw_mesh
   src/game.rs                        state machine: skater/car modes, spawning, enter/exit, ticks, camera, HUD, submit_draws()
-  tests/plugin_tests.rs              25 integration tests + 5 unit tests = 30 (incl. draw hook + old 56-byte host compat + settings/camera/keybind + coasting/kerb/wall-slide/void-recovery tests)
+  tests/plugin_tests.rs              29 integration tests + 5 unit tests = 34 (incl. draw hook + old 56-byte host compat + settings/camera/keybind + camera lag/landing/vertical/air-roll + coasting/kerb/wall-slide/void-recovery tests)
   pack/                              info.json, thumb.png, README.txt staged into RocketLeague.sce
   tools/build_pack.py                release build (static CRT) -> dist/RocketLeague.sce + optional --install; copies .s3mesh too
   tools/blender_export_s3mesh.py     Blender: export a game static mesh (.s3mesh) + embedded PNG textures
@@ -156,7 +161,7 @@ docs/SKATE3_PLUGIN.md                design, ABI notes, implementation status, t
 ## Build & test
 
 ```bash
-cargo test -p rl_mechanics_skate3          # 5 unit + 25 integration tests = 30
+cargo test -p rl_mechanics_skate3          # 5 unit + 29 integration tests = 34
 python crates/rl_mechanics_skate3/tools/build_pack.py            # release DLL + dist/RocketLeague.sce
 ```
 
