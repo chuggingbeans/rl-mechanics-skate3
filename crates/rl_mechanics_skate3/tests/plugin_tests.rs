@@ -267,7 +267,7 @@ fn skater_stays_default_until_entering() {
     assert!(game.in_car());
     assert!(host.find("entered the Octane at (0.00, 0.00, 3.60) m"), "logs: {:?}", host.logs());
     assert!(host.find("hitbox 118.01 x 84.20 x 36.16 uu"), "logs: {:?}", host.logs());
-    assert!(out.hud.starts_with("Octane"), "hud: {}", out.hud);
+    assert!(out.hud.is_empty(), "hud: {}", out.hud);
 
     // Holding F does not immediately exit (edge-triggered, like the enter press).
     let out = run(&mut game, &host, &f_enter);
@@ -323,7 +323,7 @@ fn car_model_setting_and_switch_change_the_hitbox() {
     assert!(out.possess);
     assert!(host.find("spawned Dominus at (0.00, 0.00, 3.60) m"), "logs: {:?}", host.logs());
     assert!(host.find("hitbox 127.93 x 83.28 x 31.30 uu"), "logs: {:?}", host.logs());
-    assert!(out.hud.starts_with("Dominus"), "hud: {}", out.hud);
+    assert!(out.hud.is_empty(), "hud: {}", out.hud);
 
     // Leave, then F7 cycles the model back to Octane.
     let mut f_exit = base.clone();
@@ -340,7 +340,7 @@ fn car_model_setting_and_switch_change_the_hitbox() {
     assert!(out.possess, "entered after respawn");
     let boost = game.car().unwrap().boost.amount;
     assert!((boost - 100.0 / 3.0).abs() < 1e-3, "spawn boost 33.33: {boost}");
-    assert!(out.hud.starts_with("Octane"));
+    assert!(out.hud.is_empty());
 }
 
 #[test]
@@ -369,7 +369,7 @@ fn pad_spawn_enter_and_drive_with_hud_and_camera() {
     let speed = car.forward_speed();
     assert!((speed - 2300.0).abs() < 15.0, "boost + throttle reaches max speed: {speed}");
     assert!(car.is_supersonic, "supersonic after 2 s of boost");
-    assert!(out.hud.contains("SUPERSONIC") && out.hud.contains("Boost"), "hud: {}", out.hud);
+    assert!(out.hud.is_empty(), "hud: {}", out.hud);
     assert!(out.hud.len() <= 63);
     // Car drove forward along +Z in game space, staying on the floor.
     let g = game_pos(car.pos);
@@ -2113,7 +2113,7 @@ fn arena_starts_in_car_at_kickoff() {
     let ball = game.ball().unwrap();
     assert!(ball.pos.x.abs() < 1e-3 && ball.pos.y.abs() < 1e-3);
     assert!(ball.pos.z > 0.0);
-    assert!(out.hud.contains("BLU 0 - 0 ORG"));
+    assert!(out.hud.is_empty());
     assert!(out.eye.iter().all(|v| v.is_finite()));
     assert!(out.forward.iter().all(|v| v.is_finite()));
 }
@@ -2175,7 +2175,7 @@ fn arena_goal_scores_blue() {
     assert!(host.find("goal: blue 1 - 0 orange"), "logs: {:?}", host.logs());
     // HUD updated
     let out = run(&mut game, &host, &base);
-    assert!(out.hud.contains("BLU 1 - 0 ORG"), "hud: {}", out.hud);
+    assert!(out.hud.is_empty(), "hud: {}", out.hud);
     // after delay, ball resets
     for _ in 0..100 {
         run(&mut game, &host, &base);
@@ -2321,7 +2321,7 @@ fn free_play_goal_does_not_score_or_reset() {
     }
     assert!(!host.logs().iter().any(|l| l.contains("goal:")), "logs: {:?}", host.logs());
     let out = run(&mut game, &host, &base);
-    assert!(out.hud.contains("FREE PLAY"), "hud: {}", out.hud);
+    assert!(out.hud.is_empty(), "hud: {}", out.hud);
     let ball = game.ball().unwrap();
     assert!(ball.pos.x.abs() > 100.0, "ball should stay in goal area: {:?}", ball.pos);
 }

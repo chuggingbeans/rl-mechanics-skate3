@@ -1009,10 +1009,10 @@ impl Game {
     }
 
     /// Rocket League-style 2D HUD drawn through the host's draw_rect/draw_text hooks.
-    fn draw_hud_2d(&mut self, host: &dyn Host, _frame: &FrameInput, car: &CarState) {
+    fn draw_hud_2d(&mut self, host: &dyn Host, _frame: &FrameInput, car: &CarState) -> bool {
         // Probe support with the first rect; old hosts return false and we skip everything.
         if !host.draw_rect(0.80, 0.92, 0.16, 0.02, 0x101418C0, 0.0) {
-            return;
+            return false;
         }
         let boost = car.boost.amount.clamp(0.0, 100.0);
         let fill_w = 0.16 * (boost / 100.0);
@@ -1065,6 +1065,7 @@ impl Game {
         if self.flip_reset_flash_until > self.clock {
             host.draw_text("FLIP RESET", 0.96, 0.840, 0.024, 0xFFCC3DFF, 2);
         }
+        true
     }
 
     /// Queue this frame's meshes with the host's draw hook: the parked/driven car and the ball, in
@@ -2467,7 +2468,9 @@ impl Game {
         out.hud = hud;
 
         // RL-style 2D HUD (degrades to the string above on hosts without draw_rect).
-        self.draw_hud_2d(host, frame, &car);
+        if self.draw_hud_2d(host, frame, &car) {
+            out.hud.clear();
+        }
 
         // Hidden skater follows on the ground so the world streams around the car (like bhop).
         if out.place.is_none() && !frame.held && car.is_on_ground {
