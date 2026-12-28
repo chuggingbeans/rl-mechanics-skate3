@@ -185,7 +185,7 @@ pub struct S3PluginApi {
 // Settings rows
 // ---------------------------------------------------------------------------------------------
 
-const SETTING_COUNT: usize = 21;
+const SETTING_COUNT: usize = 22;
 
 #[repr(transparent)]
 struct SyncSettings([S3PluginSetting; SETTING_COUNT]);
@@ -278,6 +278,7 @@ static SETTINGS: SyncSettings = SyncSettings([
         "1.0\n1.5\n2.0\n2.5\n3.0\n3.5\n4.0\n4.5\n5.0\n6.0\n7.0\n8.0\n9.0\n10.0",
         3
     ),
+    setting!("world", "World", "Rocket League arena\nSkate 3 map", 0),
 ]);
 
 /// Version of the plugin, as a NUL-terminated header C string and a Rust `&str`.
@@ -632,6 +633,7 @@ mod tests {
                 "camera_angle",
                 "camera_stiffness",
                 "camera_swivel_speed",
+                "world",
             ]
         );
         let pad = "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right";
@@ -662,6 +664,7 @@ mod tests {
                 "-15\n-12\n-10\n-8\n-6\n-5\n-4\n-3\n-2\n-1\n0",
                 "0.0\n0.1\n0.2\n0.3\n0.4\n0.5\n0.6\n0.7\n0.8\n0.9\n1.0",
                 "1.0\n1.5\n2.0\n2.5\n3.0\n3.5\n4.0\n4.5\n5.0\n6.0\n7.0\n8.0\n9.0\n10.0",
+                "Rocket League arena\nSkate 3 map",
             ]
         );
         let d = crate::game::Settings::default();
@@ -689,6 +692,7 @@ mod tests {
                 d.camera_angle,
                 d.camera_stiffness,
                 d.camera_swivel_speed,
+                d.world,
             ],
             "defaults stay in sync with Settings::default()"
         );

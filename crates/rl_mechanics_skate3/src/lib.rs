@@ -21,5 +21,5 @@ pub use abi::{
     s3_plugin_api, S3PluginApi, S3PluginFrame, S3PluginHit, S3PluginHost, S3PluginOutput, S3PluginSetting, PLUGIN_VERSION,
     S3PLUGIN_ABI_VERSION, S3PLUGIN_ENTRY,
 };
-pub use game::{CarChoice, FrameInput, Game, Output, Placement, Settings};
+pub use game::{CarChoice, FrameInput, Game, Output, Placement, Settings, ARENA_ORIGIN_M};
 pub use host::{Host, SweepHit, WorldAdapter};

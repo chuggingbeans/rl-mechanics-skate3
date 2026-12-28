@@ -76,7 +76,7 @@ so the defaults are Rocket League's PlayStation and Xbox defaults alike.
 | `F8` / D-pad Up | recover: drop the car upright on the ground below |
 | `F` / `Enter` / pad `Share`/Back (View) | leave the car; skater is put on foot beside it; the car parks |
 
-**Mod page settings** (Game Settings > Mods > Rocket League Mechanics, 21 rows; Rocket League
+**Mod page settings** (Game Settings > Mods > Rocket League Mechanics, 22 rows; Rocket League
 defaults in **bold**): Car (**Octane**/Dominus); Start Boost (**100**/33); Jump/Boost/Powerslide/Ball
 Cam (Pad) (**Cross/A**, **Circle/B**, **Square/X**, **Triangle/Y**); Air Roll Left/Right (Pad)
 (**Unbound**); Exit Car (Pad) (**Share/Back**); Keyboard (**Rocket League**/Classic (plugin)); Controller Deadzone (**0.20**);

@@ -11,14 +11,17 @@
 use glam::{Quat, Vec3};
 use rl_mechanics::consts::*;
 use rl_mechanics::{
-    collide_car_ball, step_ball_with, step_car_with, BallHitTracker, BallState, BoostState, CarControls, CarHitbox,
-    CarState, CollisionWorld, MechanicsConfig, Units,
+    SoccarArena,
+    collide_car_ball, step_ball_with, step_car_with, try_stick_to_wall, BallHitTracker, BallState, BoostPadKind, BoostState,
+    CarControls, CarHitbox, CarState, CollisionWorld, MechanicsConfig, Units,
 };
 
 use crate::host::{ground_below, Host, WorldAdapter};
 
 /// How close (uu) the skater must be to the car's hitbox to enter it: 2.5 m.
 pub const ENTER_RANGE_UU: f32 = 250.0;
+/// Arena origin in game metres (+Y up): the arena sits high above the Skate 3 map.
+pub const ARENA_ORIGIN_M: [f32; 3] = [0.0, 300.0, 0.0];
 /// Spawn distance: car ahead of the skater, metres.
 const SPAWN_CAR_AHEAD_M: f32 = 3.6;
 /// Spawn distance: ball ahead of the skater / car, metres.
@@ -216,6 +219,8 @@ pub struct Settings {
     pub camera_angle: usize,
     pub camera_stiffness: usize,
     pub camera_swivel_speed: usize,
+    /// World: 0 = Rocket League arena, 1 = Skate 3 map.
+    pub world: usize,
 }
 
 impl Default for Settings {
@@ -242,6 +247,7 @@ impl Default for Settings {
             camera_angle: 7,  // -3
             camera_stiffness: 5, // 0.5
             camera_swivel_speed: 3, // 2.5
+            world: 0, // Rocket League arena
         }
     }
 }
@@ -510,6 +516,20 @@ pub struct Game {
     /// Last tick's mapped controls and wall-hull contact (fraction + normal, core frame).
     last_controls: CarControls,
     last_hit: Option<(f32, Vec3)>,
+    /// Arena collision world.
+    arena: SoccarArena,
+    /// Boost pads in arena mode: (pos core uu, kind, active, respawn_at clock seconds).
+    arena_pads: Vec<(Vec3, BoostPadKind, bool, f64)>,
+    /// Arena score (blue, orange).
+    arena_score_blue: i32,
+    arena_score_orange: i32,
+    /// Pending scene reset (world switch).
+    pending_scene_reset: bool,
+    /// Kickoff needed flag.
+    arena_kickoff_needed: bool,
+    /// Goal pending reset timer.
+    arena_goal_pending: bool,
+    arena_goal_time: f64,
 }
 
 impl Game {
@@ -532,7 +552,17 @@ impl Game {
                 "octane" | "Octane" => Some(CarChoice::Octane),
                 _ => None,
             });
-        let settings = Settings::default();
+        let arena_word = test.split_whitespace().any(|w| w.eq_ignore_ascii_case("arena"));
+        let mut settings = Settings::default();
+        // Hidden runs: no `arena` word (and non-empty test) keep map mode; empty (normal play)
+        // follows the mod default (arena).
+        if test.trim().is_empty() {
+            settings.world = 0;
+        } else if arena_word {
+            settings.world = 0;
+        } else {
+            settings.world = 1;
+        }
         let car_kind = test_car.unwrap_or_else(|| CarChoice::from_index(settings.car));
         Self {
             cfg: MechanicsConfig::default(),
@@ -570,6 +600,14 @@ impl Game {
             next_trace: 0.25,
             last_controls: CarControls::default(),
             last_hit: None,
+            arena: SoccarArena::standard(),
+            arena_pads: Vec::new(),
+            arena_score_blue: 0,
+            arena_score_orange: 0,
+            pending_scene_reset: false,
+            arena_kickoff_needed: settings.world == 0,
+            arena_goal_pending: false,
+            arena_goal_time: 0.0,
         }
     }
 
@@ -626,6 +664,10 @@ impl Game {
             "camera_angle" => self.settings.camera_angle = i.min(CAMERA_ANGLE_VALUES.len() - 1),
             "camera_stiffness" => self.settings.camera_stiffness = i.min(CAMERA_STIFFNESS_VALUES.len() - 1),
             "camera_swivel_speed" => self.settings.camera_swivel_speed = i.min(CAMERA_SWIVEL_SPEED_VALUES.len() - 1),
+            "world" => {
+                self.settings.world = i.min(1);
+                self.pending_scene_reset = true;
+            }
             _ => {}
         }
     }
@@ -664,6 +706,10 @@ impl Game {
             raw_frame
         };
 
+        if self.pending_scene_reset {
+            self.scene = u32::MAX;
+            self.pending_scene_reset = false;
+        }
         if frame.scene != self.scene {
             self.reset_scene(host, frame.scene);
         }
@@ -684,6 +730,11 @@ impl Game {
 
         if !frame.held {
             self.clock += frame.seconds.max(0.0);
+        }
+
+        // Arena kickoff when entering arena mode.
+        if self.settings.world == 0 && self.arena_kickoff_needed && want {
+            self.arena_kickoff(host);
         }
 
         // Hidden-run test script: synthesises the session with the same functions the input uses.
@@ -714,18 +765,41 @@ impl Game {
                     self.say(host, format!("ball cam {}", if self.ball_cam { "on" } else { "off" }));
                 }
                 if self.reset_ball_pressed(frame) {
-                    self.spawn_ball(host, frame);
+                    if self.settings.world == 0 {
+                        if let Some(ball) = self.ball.as_mut() {
+                            let r = self.cfg.ball.radius;
+                            ball.pos = Vec3::new(0.0, 0.0, r);
+                            ball.vel = Vec3::ZERO;
+                            ball.ang_vel = Vec3::ZERO;
+                        }
+                        self.ball_rot = Quat::IDENTITY;
+                        self.say(host, "ball reset to centre".to_string());
+                    } else {
+                        self.spawn_ball(host, frame);
+                    }
                 }
                 if self.recover_pressed(frame) {
-                    self.recover_car(host, "manual recover");
+                    if self.settings.world == 0 {
+                        self.arena_recover_car(host, "manual recover");
+                    } else {
+                        self.recover_car(host, "manual recover");
+                    }
                 }
                 // Controls are read per tick (ground steering vs air pitch/yaw) unless a hidden
                 // test script supplies CarControls directly.
                 let controls = self.test_controls.take();
-                self.step_car_mode(host, frame, controls);
+                if self.settings.world == 0 {
+                    self.step_car_mode_arena(host, frame, controls);
+                } else {
+                    self.step_car_mode(host, frame, controls);
+                }
             }
         }
 
+        if self.settings.world == 0 && self.mode == Mode::Car {
+            self.arena_goal_check(host);
+            self.arena_goal_timer(host);
+        }
         if self.mode == Mode::Car {
             self.update_cam_swivel(frame);
             self.fill_car_output(host, frame, out);
@@ -841,7 +915,12 @@ impl Game {
             } else {
                 rot_core
             };
-            let pos = units.pos_to_engine_yup(pos_core);
+            let mut pos = units.pos_to_engine_yup(pos_core);
+            if self.settings.world == 0 {
+                pos[0] += ARENA_ORIGIN_M[0];
+                pos[1] += ARENA_ORIGIN_M[1];
+                pos[2] += ARENA_ORIGIN_M[2];
+            }
             let q = units.rot_to_engine_yup(draw_rot);
             let mesh = match self.car_kind {
                 CarChoice::Octane => MODEL_CAR_OCTANE,
@@ -850,7 +929,12 @@ impl Game {
             host.draw_mesh(mesh, pos, [q.x, q.y, q.z, q.w], [1.0, 1.0, 1.0]);
         }
         if let Some(ball) = &self.ball {
-            let pos = units.pos_to_engine_yup(ball.pos);
+            let mut pos = units.pos_to_engine_yup(ball.pos);
+            if self.settings.world == 0 {
+                pos[0] += ARENA_ORIGIN_M[0];
+                pos[1] += ARENA_ORIGIN_M[1];
+                pos[2] += ARENA_ORIGIN_M[2];
+            }
             let q = units.rot_to_engine_yup(self.ball_rot);
             host.draw_mesh(MODEL_BALL, pos, [q.x, q.y, q.z, q.w], [1.0, 1.0, 1.0]);
         }
@@ -893,6 +977,12 @@ impl Game {
         self.next_trace = self.clock + 0.25;
         self.last_hit = None;
         self.last_controls = CarControls::default();
+        self.arena_kickoff_needed = self.settings.world == 0;
+        self.arena_goal_pending = false;
+        if self.settings.world == 0 {
+            self.arena_score_blue = 0;
+            self.arena_score_orange = 0;
+        }
         if had_car || scene != u32::MAX {
             self.say(host, format!("scene {scene}: car and ball cleared"));
         }
@@ -1246,7 +1336,18 @@ impl Game {
             return;
         }
         if let Some(car) = &self.car {
-            let (at, forward) = self.exit_spot(host, car.pos, car.rot);
+            let (at, forward) = if self.settings.world == 0 {
+                let cg = Units::STOCK.pos_to_engine_yup(car.pos);
+                let at = [
+                    cg[0] + ARENA_ORIGIN_M[0],
+                    ARENA_ORIGIN_M[1] + 0.01,
+                    cg[2] + ARENA_ORIGIN_M[2],
+                ];
+                let forward = [0.0, 0.0, 1.0];
+                (at, forward)
+            } else {
+                self.exit_spot(host, car.pos, car.rot)
+            };
             if place {
                 out.place = Some(Placement { at, forward });
             }
@@ -1408,6 +1509,226 @@ impl Game {
     // Car mode simulation
     // ---------------------------------------------------------------------------------------------
 
+    /// Arena kickoff: ball at centre, car at blue kickoff spot, pads respawned.
+    fn arena_kickoff(&mut self, host: &dyn Host) {
+        self.arena_pads = self
+            .arena
+            .pads()
+            .into_iter()
+            .map(|(p, k)| (p, k, true, 0.0_f64))
+            .collect();
+        let ball_r = self.cfg.ball.radius;
+        self.ball = Some(BallState {
+            pos: Vec3::new(0.0, 0.0, ball_r),
+            vel: Vec3::ZERO,
+            ang_vel: Vec3::ZERO,
+        });
+        self.ball_rot = Quat::IDENTITY;
+        let pos = Vec3::new(-2048.0, 0.0, 0.0);
+        let rot = Quat::IDENTITY;
+        let car = CarState {
+            pos,
+            rot,
+            is_on_ground: true,
+            boost: BoostState::with_amount(self.start_boost()),
+            ..Default::default()
+        };
+        self.car = Some(car);
+        self.mode = Mode::Car;
+        self.accumulator = 0.0;
+        self.air_time = 0.0;
+        self.hit_tracker = BallHitTracker::default();
+        self.prev_car = (pos, rot);
+        self.cur_car = (pos, rot);
+        self.last_ground = (pos, rot);
+        self.last_place = pos;
+        self.last_place_time = self.clock;
+        self.test_controls = None;
+        self.exit_requested = false;
+        self.ball_cam = self.settings.ball_cam_on();
+        self.cam_swivel = 0.0;
+        self.cam_ready = false;
+        self.visual_rot_ready = false;
+        self.last_hit = None;
+        self.last_controls = CarControls::default();
+        self.arena_kickoff_needed = false;
+        host.log("arena kickoff");
+    }
+
+    fn arena_recover_car(&mut self, host: &dyn Host, why: &str) {
+        let Some(car) = self.car.as_ref() else { return };
+        let boost = car.boost.amount;
+        let pos = Vec3::new(-2048.0, 0.0, 0.0);
+        let rot = Quat::IDENTITY;
+        self.car = Some(CarState {
+            pos,
+            rot,
+            is_on_ground: true,
+            boost: BoostState::with_amount(boost),
+            ..Default::default()
+        });
+        self.accumulator = 0.0;
+        self.air_time = 0.0;
+        self.cur_car = (pos, rot);
+        self.prev_car = (pos, rot);
+        self.last_ground = (pos, rot);
+        self.cam_ready = false;
+        self.visual_rot_ready = false;
+        host.log(&format!("arena recover ({})", why));
+    }
+
+    fn step_car_mode_arena(&mut self, host: &dyn Host, frame: &FrameInput, controls: Option<CarControls>) {
+        let dt = self.cfg.tick_dt();
+        let seconds = frame.seconds.clamp(0.0, 0.5);
+        self.accumulator += seconds;
+        let hitbox = self.car_kind.hitbox();
+        let mut ticks = 0;
+        while self.accumulator >= dt as f64 && ticks < MAX_TICKS_PER_FRAME {
+            self.accumulator -= dt as f64;
+            ticks += 1;
+            self.tick += 1;
+            let c = match controls {
+                Some(c) => c,
+                None => {
+                    let grounded = self.car.as_ref().map_or(true, |c| c.is_on_ground);
+                    self.read_controls(frame, grounded)
+                }
+            };
+            self.last_controls = c;
+            self.simulate_tick_arena(host, &c, dt, &hitbox);
+        }
+        if self.accumulator >= dt as f64 {
+            self.accumulator %= dt as f64;
+        }
+    }
+
+    fn simulate_tick_arena(&mut self, host: &dyn Host, controls: &CarControls, dt: f32, hitbox: &CarHitbox) {
+        let Some(mut car) = self.car.take() else { return };
+        let start_pos = car.pos;
+        let start_rot = car.rot;
+        let tick_cfg = self.tick_config();
+
+        let mut tick_controls = *controls;
+        if !car.is_on_ground && tick_controls.handbrake && tick_controls.roll == 0.0 && tick_controls.steer != 0.0 {
+            tick_controls.roll = tick_controls.steer;
+            tick_controls.yaw = 0.0;
+        }
+
+        let was_grounded = car.is_on_ground;
+        step_car_with(&mut car, &tick_controls, &tick_cfg, &self.arena, dt);
+
+        self.last_hit = self.resolve_car_hull(&self.arena, &mut car, start_pos, start_rot, hitbox, was_grounded, &tick_cfg);
+
+        if let Some(mut ball) = self.ball.take() {
+            step_ball_with(&mut ball, &tick_cfg, &self.arena, dt);
+            let tick = self.tick;
+            let hit = collide_car_ball(&mut car, &mut ball, hitbox, &tick_cfg, &mut self.hit_tracker, tick);
+            if let Some(h) = hit {
+                if let Some(extra) = h.extra_hit_vel {
+                    if extra.length() > 50.0 {
+                        host.log(&format!("ball hit by {}: extra impulse", self.car_kind.name()));
+                    }
+                }
+            }
+            self.ball = Some(ball);
+            self.spin_ball_visual(dt);
+        }
+
+        self.update_arena_boost_pads(&mut car);
+
+        if car.is_on_ground {
+            self.last_ground = (car.pos, car.rot);
+            self.air_time = 0.0;
+        } else {
+            self.air_time += dt;
+            let below_hard = car.pos.z < self.last_ground.0.z - FALL_HARD_DROP_UU;
+            let below_soft_too_long = self.air_time > FALL_AIR_LIMIT_S && car.pos.z < self.last_ground.0.z - FALL_SOFT_DROP_UU;
+            if below_hard || below_soft_too_long {
+                self.car = Some(car);
+                self.arena_recover_car(host, if below_hard { "fell out of the world" } else { "long fall" });
+                if let Some(c) = self.car.as_ref() {
+                    self.prev_car = (c.pos, c.rot);
+                    self.cur_car = (c.pos, c.rot);
+                }
+                return;
+            }
+        }
+
+        self.prev_car = self.cur_car;
+        self.cur_car = (car.pos, car.rot);
+        self.car = Some(car);
+    }
+
+    fn update_arena_boost_pads(&mut self, car: &mut CarState) {
+        // respawn timers
+        for pad in self.arena_pads.iter_mut() {
+            if !pad.2 && self.clock >= pad.3 {
+                pad.2 = true;
+            }
+        }
+        let car_xy = Vec3::new(car.pos.x, car.pos.y, 0.0);
+        for pad in self.arena_pads.iter_mut() {
+            if !pad.2 {
+                continue;
+            }
+            let radius = match pad.1 {
+                BoostPadKind::Big => 160.0,
+                BoostPadKind::Small => 100.0,
+            };
+            let d = car_xy - pad.0;
+            if d.x * d.x + d.y * d.y <= radius * radius {
+                if car.boost.amount < BOOST_MAX {
+                    let add = match pad.1 {
+                        BoostPadKind::Big => BOOST_AMOUNT_BIG,
+                        BoostPadKind::Small => BOOST_AMOUNT_SMALL,
+                    };
+                    car.boost.amount = (car.boost.amount + add).min(BOOST_MAX);
+                    pad.2 = false;
+                    let delay = match pad.1 {
+                        BoostPadKind::Big => 10.0,
+                        BoostPadKind::Small => 4.0,
+                    };
+                    pad.3 = self.clock + delay;
+                }
+            }
+        }
+    }
+
+    fn arena_goal_check(&mut self, host: &dyn Host) {
+        if self.arena_goal_pending {
+            return;
+        }
+        let Some(ball) = self.ball.as_ref() else { return };
+        let hl = SoccarArena::FIELD_HALF_LENGTH;
+        let ghw = SoccarArena::GOAL_HALF_WIDTH;
+        let gh = SoccarArena::GOAL_HEIGHT;
+        if ball.pos.x.abs() > hl && ball.pos.y.abs() < ghw && ball.pos.z < gh {
+            // scoring side: ball into +X goal scores for blue? Task: ball into +X goal scores for car/blue? 
+            if ball.pos.x > 0.0 {
+                self.arena_score_blue += 1;
+            } else {
+                self.arena_score_orange += 1;
+            }
+            host.log(&format!(
+                "goal: blue {} - {} orange",
+                self.arena_score_blue, self.arena_score_orange
+            ));
+            self.arena_goal_pending = true;
+            self.arena_goal_time = self.clock + 1.2;
+        }
+    }
+
+    fn arena_goal_timer(&mut self, host: &dyn Host) {
+        if !self.arena_goal_pending {
+            return;
+        }
+        if self.clock < self.arena_goal_time {
+            return;
+        }
+        // kickoff reset (keep score)
+        self.arena_kickoff(host);
+    }
+
     fn step_car_mode(&mut self, host: &dyn Host, frame: &FrameInput, controls: Option<CarControls>) {
         let dt = self.cfg.tick_dt();
         let seconds = frame.seconds.clamp(0.0, 0.5);
@@ -1465,7 +1786,7 @@ impl Game {
         step_car_with(&mut car, &tick_controls, &tick_cfg, adapter, dt);
 
         // --- car vs world walls / obstacles (sliding hitbox sweep) ---
-        self.last_hit = self.resolve_car_hull(adapter, &mut car, start_pos, start_rot, hitbox, was_grounded);
+        self.last_hit = self.resolve_car_hull(adapter, &mut car, start_pos, start_rot, hitbox, was_grounded, &tick_cfg);
 
         // --- ball ---
         if let Some(mut ball) = self.ball.take() {
@@ -1552,14 +1873,15 @@ impl Game {
     /// along it instead of stopping dead, and the velocity component into the surface is removed.
     /// Floors / drivable slopes are skipped: the core ground model owns those. Returns the first
     /// contact (fraction along the displacement, normal, core frame).
-    fn resolve_car_hull(
+    fn resolve_car_hull<W: CollisionWorld>(
         &self,
-        adapter: &WorldAdapter,
+        world: &W,
         car: &mut CarState,
         prev_pos: Vec3,
         prev_rot: Quat,
         hitbox: &CarHitbox,
         grounded: bool,
+        cfg: &MechanicsConfig,
     ) -> Option<(f32, Vec3)> {
         let delta = car.pos - prev_pos;
         let total = delta.length();
@@ -1588,7 +1910,7 @@ impl Game {
             let dir = remaining / rem;
             let mut best: Option<(f32, Vec3)> = None;
             for p in &probes {
-                let Some(hit) = adapter.raycast(pos + *p, dir, rem + Self::HULL_SKIN_UU) else { continue };
+                let Some(hit) = world.raycast(pos + *p, dir, rem + Self::HULL_SKIN_UU) else { continue };
                 // Floors, ramps and drivable slopes belong to the core ground model (which climbs
                 // whatever is within its probe reach). While driving, downward-facing normals are
                 // ignored too: at the bottom of a slope the lifted corner probes can poke into
@@ -1623,43 +1945,30 @@ impl Game {
             remaining = rest - n * rest.dot(n);
         }
         car.pos = pos;
-        if let Some((f, n)) = first {
-            if self.trace {
-                let g = adapter.to_game(pos);
-                self.say(
-                    adapter.host,
-                    format!(
-                        "trace wall t {:.2} pos=({:.2},{:.2},{:.2})m f={:.2} n=({:.2},{:.2},{:.2}) spd={:.0}",
-                        self.clock,
-                        nz(g[0]),
-                        nz(g[1]),
-                        nz(g[2]),
-                        f,
-                        n.x,
-                        n.y,
-                        n.z,
-                        car.vel.length()
-                    ),
-                );
+        if let Some((_, n)) = first {
+            let n = n.normalize_or_zero();
+            // try_stick_to_wall on grounded wall hits.
+            let mut stuck = false;
+            if grounded {
+                stuck = try_stick_to_wall(car, n, cfg);
             }
-            let vn = car.vel.dot(n);
-            if vn < 0.0 {
-                car.vel -= n * vn;
-            }
-            // Wall scrape: the core ground model (Rocket League's) has strong lateral grip and no
-            // wall deflections, so a car whose heading points into a wall would grind to a halt
-            // facing it while the wall holds it. Turn the heading along the wall (at most
-            // `HULL_SCRAPE_TURN_RAD` per tick) so it rubs past nose-first and keeps its speed.
-            let up = car.up().normalize_or_zero();
-            let up = if up == Vec3::ZERO { Vec3::Z } else { up };
-            if n.dot(up).abs() < 0.5 {
-                let fwd = car.rot * Vec3::X;
-                let f_par = fwd - n * fwd.dot(n);
-                if f_par.length() > 0.25 {
-                    let ang = fwd.cross(f_par).dot(up).atan2(fwd.dot(f_par));
-                    if ang.abs() > 1e-4 {
-                        let d = ang.clamp(-Self::HULL_SCRAPE_TURN_RAD, Self::HULL_SCRAPE_TURN_RAD);
-                        car.rot = (Quat::from_axis_angle(up, d) * car.rot).normalize();
+            if !stuck {
+                let vn = car.vel.dot(n);
+                if vn < 0.0 {
+                    car.vel -= n * vn;
+                }
+                // Wall scrape turn...
+                let up = car.up().normalize_or_zero();
+                let up = if up == Vec3::ZERO { Vec3::Z } else { up };
+                if n.dot(up).abs() < 0.5 {
+                    let fwd = car.rot * Vec3::X;
+                    let f_par = fwd - n * fwd.dot(n);
+                    if f_par.length() > 0.25 {
+                        let ang = fwd.cross(f_par).dot(up).atan2(fwd.dot(f_par));
+                        if ang.abs() > 1e-4 {
+                            let d = ang.clamp(-Self::HULL_SCRAPE_TURN_RAD, Self::HULL_SCRAPE_TURN_RAD);
+                            car.rot = (Quat::from_axis_angle(up, d) * car.rot).normalize();
+                        }
                     }
                 }
             }
@@ -1773,14 +2082,25 @@ impl Game {
         let hfov_half = self.settings.camera_fov_value().to_radians() * 0.5;
         let vfov = 2.0 * (hfov_half.tan() / aspect).atan();
 
-        let eye_g = units.pos_to_engine_yup(eye_core);
+        let mut eye_g = units.pos_to_engine_yup(eye_core);
         let fwd_g = units.dir_to_engine_yup(fwd_core);
+        if self.settings.world == 0 {
+            eye_g[0] += ARENA_ORIGIN_M[0];
+            eye_g[1] += ARENA_ORIGIN_M[1];
+            eye_g[2] += ARENA_ORIGIN_M[2];
+        }
 
         out.possess = true;
         out.eye = eye_g;
         out.forward = fwd_g;
         out.fov_y_degrees = vfov.to_degrees();
-        out.focus = units.pos_to_engine_yup(pos);
+        let mut focus_g = units.pos_to_engine_yup(pos);
+        if self.settings.world == 0 {
+            focus_g[0] += ARENA_ORIGIN_M[0];
+            focus_g[1] += ARENA_ORIGIN_M[1];
+            focus_g[2] += ARENA_ORIGIN_M[2];
+        }
+        out.focus = focus_g;
         out.capture_mouse = false;
         out.crosshair = false;
 
@@ -1788,10 +2108,22 @@ impl Game {
         let speed = car.vel.length();
         let name = self.car_kind.name();
         let boost = car.boost.amount.round() as i32;
-        let mut hud = format!("{}  {:.0} uu/s ({:.1} m/s)  Boost {}%", name, speed, units.meters_per_second(speed), boost);
-        if car.is_supersonic {
-            hud.push_str("  SUPERSONIC");
-        }
+        let mut hud = if self.settings.world == 0 {
+            let mut h = format!(
+                "BLU {} - {} ORG  Boost {}%  {:.0} uu/s",
+                self.arena_score_blue, self.arena_score_orange, boost, speed
+            );
+            if car.is_supersonic {
+                h.push_str("  SUP");
+            }
+            h
+        } else {
+            let mut h = format!("{}  {:.0} uu/s ({:.1} m/s)  Boost {}%", name, speed, units.meters_per_second(speed), boost);
+            if car.is_supersonic {
+                h.push_str("  SUPERSONIC");
+            }
+            h
+        };
         if hud.len() > 63 {
             let mut cut = 63;
             while !hud.is_char_boundary(cut) {
@@ -1806,7 +2138,12 @@ impl Game {
             let d = car.pos - self.last_place;
             let dist2 = d.x * d.x + d.y * d.y;
             if dist2 > FOLLOW_DISTANCE_UU * FOLLOW_DISTANCE_UU && self.clock - self.last_place_time >= FOLLOW_INTERVAL_S {
-                let at = units.pos_to_engine_yup(car.pos);
+                let mut at = units.pos_to_engine_yup(car.pos);
+                if self.settings.world == 0 {
+                    at[0] += ARENA_ORIGIN_M[0];
+                    at[1] += ARENA_ORIGIN_M[1];
+                    at[2] += ARENA_ORIGIN_M[2];
+                }
                 let mut f = units.dir_to_engine_yup(horiz);
                 let fl = (f[0] * f[0] + f[2] * f[2]).sqrt();
                 if fl > 1e-4 {
