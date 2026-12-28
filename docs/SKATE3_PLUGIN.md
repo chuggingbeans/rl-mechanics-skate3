@@ -77,14 +77,19 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
       recovers to the last grounded pose;
     * **hidden skater follow**: when grounded and more than 20 m from the last placement for
       1.5 s, `place` moves the hidden skater to the car so the world streams along (like bhop);
-    * **exit**: F/Enter/Y (press edge) -> `place` the skater on the first free ground spot to the
-      left / right / behind the car, probing walkable ground with the host sweep at 8 m below,
-      then 40 m below, falling back to the car's last grounded pose for exits high in the air
-      over a drop; park the car (zero velocity), `possess = 0`.
-  * **Camera**: chase camera from the interpolated car pose (previous/current tick + accumulator
-    fraction): eye behind and above, look-ahead target, unit forward, vertical FOV; three
-    profiles (Close: back 340 uu, height 140, look 65, FOV 82; Normal: 440 / 175 / 75 / 80; Far: 580 / 230 / 95 / 76). `focus` is the
-    car position in game metres. The camera stays horizontal (no roll/pitch from car rotation).
+    * **exit**: F/Enter/Back (View) (press edge) -> `place` the skater on the first free ground
+      spot to the left / right / behind the car, probing walkable ground with the host sweep at
+      8 m below, then 40 m below, falling back to the car's last grounded pose for exits high
+      in the air over a drop; park the car (zero velocity), `possess = 0`. (Pad `Y` now toggles
+      ball cam in the car; on foot `Y` still enters.)
+  * **Camera**: Rocket League chase/ball camera from the interpolated car pose (previous/current
+    tick + accumulator fraction): `eye = car + height up - heading * distance`, look target is the
+    car (car cam) or the ball (ball cam, when toggled on and a ball exists); unit forward, vertical
+    FOV from the horizontal FOV row. Heading is the car's flattened forward (car cam) or the
+    horizontal car->ball direction (ball cam); right-stick swivel rotates it about the car.
+    Stiffness trails the camera further back at speed by `(1 - stiffness) * 120 uu * (speed / 2300)`.
+    Car cam forward is level tilted down by `|angle|` degrees (default 3). `focus` is the car
+    position in game metres. The camera stays horizontal (no roll/pitch from car rotation).
   * **HUD**: `"<Car>  <speed> uu/s (<m/s>)  Boost <n>%[  SUPERSONIC]"` (â‰¤ 63 bytes).
   * **Pause / loss of control**: `held` stops ticks but keeps `possess` and the camera; `allowed=0`
     or `enabled=0` releases the car and places the skater; a new `scene` clears car and ball.
@@ -132,26 +137,35 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
 ## Session flow
 
 1. **Skater mode (default)** â€” plugin does not possess; Skate 3 runs normally.
-2. Spawn the car in front, walk near it, press F/Y â†’ `possess`: skater hidden & pinned by the
-   game, chase camera, car state starts from the car's parked pose with the configured start
-   boost. No animation.
+2. Spawn the car in front, walk near it, press F/Enter (or pad `Y`) â†’ `possess`: skater hidden &
+   pinned by the game, Rocket League camera, car state starts from the car's parked pose with the
+   configured start boost and the Ball Cam row's state. No animation.
 3. **Car mode** â€” 120 Hz ticks, car + ball + collisions, camera + HUD.
-4. Press F/Y â†’ release `possess`, `place` the skater beside the car; car and ball stay. Back to 1.
+4. Press F/Enter (or pad `Back`/View) â†’ release `possess`, `place` the skater beside the car;
+   car and ball stay. Back to 1.
 
 ## Tested
 
-* `cargo test -p rl_mechanics_skate3`: 4 unit tests (host adapter, ABI layout/table) + 13
-  integration tests with a fake flat-floor/arena world (incl. draw hook behaviour and old 56-byte
-  host compatibility): skater default, spawn positions, enter
-  range + instant enter, exit placement, model switch + settings (Dominus hitbox, start boost,
-  camera FOV), pad + keyboard driving to 2300 uu/s with HUD and camera checks, jump/air roll/
-  recover, wall stops on x and z bounds with the real nose offset, carâ€“ball hit at the box with
-  extra impulse + pop-up, held frames, allowed=0 release, scene reset, skater-mode ball roll,
-  hidden test scripts, C ABI round trip.
+* `cargo test -p rl_mechanics_skate3`: 5 unit tests (host adapter, ABI layout/table, settings rows
+  match the game option tables and RL defaults) + 19 integration tests with a fake flat-floor/arena
+  world (incl. draw hook behaviour and old 56-byte host compatibility): skater default, spawn
+  positions, enter range + instant enter, exit placement, model switch + settings (Dominus hitbox,
+  start boost, camera FOV), pad + keyboard driving to 2300 uu/s with HUD and camera checks,
+  jump/air roll/recover, wall stops on x and z bounds with the real nose offset, car-ball hit at the
+  box with extra impulse + pop-up, held frames, allowed=0 release, scene reset, skater-mode ball
+  roll, hidden test scripts, C ABI round trip, plus camera_settings_shape_the_chase_camera,
+  right_stick_swivels_the_camera_at_the_swivel_speed_and_springs_back,
+  controller_keybinds_follow_the_settings, ball_cam_aims_at_the_ball_and_toggles,
+  keyboard_layout_setting_switches_between_rocket_league_and_classic,
+  deadzone_dodge_deadzone_and_sensitivities_change_the_drive.
 * Hidden runs in the real installed game (0.3.x build 931377, University career spawn
   `308.68, 75.05, -438.96`), scratch profile/config, `--hidden --mute-audio --no-controller
   --menu-open 0 --mod rocket-league=on --plugins-dir dist`:
-  * plugin loads and lists as `PLUGIN "Rocket League Mechanics" 0.1.0 (rocket-league) â€¦, 3 settings`;
+  * plugin loads and lists as `PLUGIN "Rocket League Mechanics" 0.1.0 (rocket-league) â€¦, 21 settings`;
+  * the host calls `set_setting` for all 21 rows with the Rocket League defaults (car Octane, start
+    boost 100, pad A/B/X/Y, air roll unbound, exit Back, keyboard Rocket League, deadzone 0.20,
+    dodge deadzone 0.80, sensitivities 1.0, ball cam On, FOV 90, distance 270, height 100, angle -3,
+    stiffness 0.5, swivel 2.5);
   * `SKATE3_PLUGIN_TEST=spawn`: spawned Octane at `(305.34, 74.00, -437.62) m, yaw 158 deg`,
     entered, report lines with `mode=car â€¦ ground=1`;
   * `SKATE3_PLUGIN_TEST=drive` (280 frames): accelerated `0 â†’ 2300 uu/s` with boost draining
@@ -161,9 +175,10 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
     + radius), hit by the Octane with extra impulse `(-385, 155, 140) uu/s`, ball speed 905 uu/s,
     flew ahead and kept rolling on the map after the exit.
 * Not checked in game: real pad/keyboard play by a person (hidden runs have no window input â€”
-  input mapping is covered by the integration tests), the camera look by eye (screenshots not
-  possible without a window in hidden runs), the Mods page rows by eye, plugins' behavior with
-  multiple scenes while driving (travel).
+  input mapping is covered by the integration tests), the Mods page rows by eye, plugins' behavior
+  with multiple scenes while driving (travel). Camera framing is now checked via hidden-run
+  screenshots (`SKATE3_PLUGIN_TEST=drive`: car bottom-centre, 90 deg horizontal -> 58.7 deg
+  vertical FOV; `=ball`: ball centred, car at the bottom).
 
 ## Open items
 

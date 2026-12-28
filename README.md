@@ -10,10 +10,12 @@ Skate 3 adapter, plugin pack and docs; the framework knows nothing about Skate 3
 
 > **Status (v0.1.0).** Plugin ABI v1 C ABI table, game state machine, spawning, instant
 > enter/exit, 120 Hz car + ball physics against the map's own collision, real Octane/Dominus
-> hitboxes, car–ball hits with Rocket League's extra hit impulse, chase camera, HUD, Mods page
-> settings, hidden-run test scripts and the `.sce` pack build all work and have been run in
-> Skate 3 CE (hidden University runs: spawn, enter, boost to 2300 uu/s, jump, exit; ball spawned,
-> hit by the car at 905 uu/s). The car and ball are now **visible**: the CE host gained an appended
+> hitboxes, car–ball hits with Rocket League's extra hit impulse, Rocket League chase/ball camera
+> (FOV, distance, height, angle, stiffness, swivel), HUD, 21-row Mods page settings (keybinds,
+> deadzone, sensitivity, camera), hidden-run test scripts and the `.sce` pack build all work and
+> have been run in Skate 3 CE (hidden University runs: spawn, enter, boost to 2300 uu/s, jump,
+> exit; ball spawned, hit by the car at 905 uu/s; the host logs `21 settings` with the RL
+> defaults). The car and ball are now **visible**: the CE host gained an appended
 > `draw_mesh` field (ABI stays v1; host size 56 -> 64 bytes) and the mod queues the parked car and
 > ball every frame, so they show in both skater and car modes. See [`docs/SKATE3_PLUGIN.md`](docs/SKATE3_PLUGIN.md).
 
@@ -53,23 +55,31 @@ rules as every plugin.
 | `F7` / D-pad Left/Right | switch car model Octane ↔ Dominus |
 | `F` / `Enter` / pad `Y` | enter the car when within 2.5 m of its hitbox (instant) |
 
-**In the car** (chase camera + HUD):
+**In the car** (Rocket League camera + HUD; defaults shown are the Rocket League layout;
+`Classic (plugin)` keeps the old `Space` jump / `Shift` boost / `C` powerslide / `B` ball cam):
 
-| Input | Action |
+| Input (default) | Action |
 |---|---|
-| `W`/`S`, triggers, left stick Y | throttle / reverse (boost also counts as throttle) |
-| `A`/`D`, left stick X | steer |
-| `Space` / `A` | jump (hold for height; in air = double jump / dodge) |
-| `Shift` / `X` / `RB` | boost |
-| `C` / `Ctrl` / `B` | handbrake / powerslide |
-| `Q` / `E` / D-pad Left / Right | air roll left / right (handbrake + steer also free-rolls in air) |
-| Arrow keys / right stick | pitch (up/down), yaw (left/right) |
+| `W`/`S`, RT/LT | throttle / reverse |
+| `A`/`D`, left stick X | steer on the ground; yaw left/right in the air |
+| left stick Y (air) / `W`/`S` (air) | pitch (up = nose down) |
+| `RMB` / pad `A` (`Space` in Classic) | jump (hold for height; in air = double jump / dodge) |
+| `LMB` / pad `B` (`Shift` in Classic) | boost |
+| `Left Shift` / pad `X` (`C`/`Ctrl` in Classic) | powerslide on the ground; free air roll with steer in the air |
+| `Q` / `E` / pad air-roll binds | air roll left / right |
+| right stick X | camera swivel around the car (springs back when released) |
+| `Space` / pad `Y` (`B` in Classic) | toggle ball cam |
 | `F6` / D-pad Down | reset the ball 2.6 m ahead of the car |
 | `F8` / D-pad Up | recover: drop the car upright on the ground below |
-| `F` / `Enter` / pad `Y` | leave the car; skater is put on foot beside it; the car parks |
+| `F` / `Enter` / pad `Back` (View) | leave the car; skater is put on foot beside it; the car parks |
 
-**Mod page settings:** Car (`Octane` / `Dominus`), Start Boost (`100` / `33`), Chase Camera
-(`Close` / `Normal` / `Far`).
+**Mod page settings** (Game Settings > Mods > Rocket League Mechanics, 21 rows; Rocket League
+defaults in **bold**): Car (**Octane**/Dominus); Start Boost (**100**/33); Jump/Boost/Powerslide/Ball
+Cam (Pad) (**A**/**B**/**X**/**Y**); Air Roll Left/Right (Pad) (**Unbound**); Exit Car (Pad)
+(**Back**); Keyboard (**Rocket League**/Classic (plugin)); Controller Deadzone (**0.20**);
+Dodge Deadzone (**0.80**); Steering/Aerial Sensitivity (**1.0**); Ball Cam (**On**/Off); Camera FOV
+(**90**), Distance (**270** uu), Height (**100** uu), Angle (**-3** deg), Stiffness (**0.5**),
+Swivel Speed (**2.5**).
 
 ## What it does
 
@@ -89,14 +99,19 @@ rules as every plugin.
 * **Enter/exit:** the skater is untouched in skater mode; entering takes over the view/camera and
   hides the skater (game `possess`, no animation); exiting puts the skater on free ground beside
   the car (probed with the host sweep), parks the car and hands the view back.
-* **Camera & HUD:** chase camera follows the car (Close/Normal/Far profiles), HUD shows car name,
-  speed in uu/s and m/s, boost % and `SUPERSONIC`.
+* **Camera & HUD:** Rocket League chase/ball camera from the interpolated car pose (eye = car +
+  height up − heading × distance; stiffness trails extra distance at speed; horizontal FOV
+  converted to vertical for the host; right-stick swivel; ball cam aims at the ball when toggled),
+  HUD shows car name, speed in uu/s and m/s, boost % and `SUPERSONIC`.
 
 ## Verified in Skate 3 CE
 
-Hidden runs with screenshots: the parked Octane beside the skater, the Octane in the chase camera
-while driving (HUD: `Octane 2300 uu/s (23.0 m/s) Boost 0% SUPERSONIC`), and the ball (RL ball
-diameter 1.825 m vs car length 1.18 m) with its texture. Hidden test aid unchanged:
+Hidden runs with screenshots: the parked Octane beside the skater, the Octane in the new RL chase
+camera while driving (HUD: `Octane 2300 uu/s (23.0 m/s) Boost 0% SUPERSONIC`; FOV 90 horizontal
+-> 58.7 vertical), and the ball (RL ball diameter 1.825 m vs car length 1.18 m) with its texture;
+`SKATE3_PLUGIN_TEST=drive` shows the car bottom-centre, `=ball` shows ball cam with the ball
+centred and the car at the bottom. The host now logs `21 settings` and calls `set_setting` for
+every row with the RL defaults above. Hidden test aid unchanged:
 `SKATE3_PLUGIN_TEST="drive|ball|spawn"`.
 
 ## Not there yet
@@ -116,7 +131,7 @@ crates/rl_mechanics_skate3/          Rust cdylib + rlib (the plugin)
   src/abi.rs                         Skate 3 CE plugin ABI v1 structs + exported s3_plugin_api + callbacks (draw_mesh appended)
   src/host.rs                        Host trait over host->sweep/log, WorldAdapter (core CollisionWorld); Host::draw_mesh
   src/game.rs                        state machine: skater/car modes, spawning, enter/exit, ticks, camera, HUD, submit_draws()
-  tests/plugin_tests.rs              13 integration tests + 4 unit tests = 17 (incl. draw hook + old 56-byte host compat)
+  tests/plugin_tests.rs              19 integration tests + 5 unit tests = 24 (incl. draw hook + old 56-byte host compat + settings/camera/keybind tests)
   pack/                              info.json, thumb.png, README.txt staged into RocketLeague.sce
   tools/build_pack.py                release build (static CRT) -> dist/RocketLeague.sce + optional --install; copies .s3mesh too
   tools/blender_export_s3mesh.py     Blender: export a game static mesh (.s3mesh) + embedded PNG textures
@@ -126,7 +141,7 @@ docs/SKATE3_PLUGIN.md                design, ABI notes, implementation status, t
 ## Build & test
 
 ```bash
-cargo test -p rl_mechanics_skate3          # 4 unit + 13 integration tests = 17
+cargo test -p rl_mechanics_skate3          # 5 unit + 19 integration tests = 24
 python crates/rl_mechanics_skate3/tools/build_pack.py            # release DLL + dist/RocketLeague.sce
 ```
 

@@ -12,23 +12,44 @@ On foot (plugin watching, Skate 3 plays normally):
   F7 / D-pad Left/Right    switch the car model: Octane <-> Dominus
   F / Enter / pad Y        enter the car when you are within 2.5 m of its hitbox (instant)
 
-In the car (the plugin owns the camera and HUD):
-  W / S, triggers, left stick Y      throttle / reverse (holding boost also counts as throttle)
-  A / D, left stick X                steer
-  Space / A                          jump (hold for a higher jump; in the air = double jump / dodge)
-  Shift / X / RB                     boost
-  C / Ctrl / B                       handbrake / powerslide
-  Q / E / D-pad Left / Right         air roll left / right (handbrake + steer also free-rolls in the air)
-  Arrow keys / right stick           pitch (up/down) and yaw (left/right) in the air
+In the car (the plugin owns the camera and HUD; defaults are the Rocket League layout):
+  W / S, RT / LT                     throttle / reverse
+  A / D, left stick X                steer on the ground; yaw left/right in the air
+  left stick Y (air) / W / S (air)   pitch (up = nose down)
+  RMB / pad A (Space in Classic)     jump (hold for height; in the air = double jump / dodge)
+  LMB / pad B (Shift in Classic)     boost
+  Left Shift / pad X (C/Ctrl in Classic) powerslide on the ground; free air roll with steer in the air
+  Q / E / pad air-roll binds         air roll left / right
+  right stick X                      camera swivel around the car (springs back when released)
+  Space / pad Y (B in Classic)       toggle ball cam
   F6 / D-pad Down                    reset the ball 2.6 m ahead of the car
   F8 / D-pad Up                      recover: drop the car upright on the ground below it
-  F / Enter / pad Y                  leave the car; the skater is put on foot beside it
+  F / Enter / pad Back (View)        leave the car; the skater is put on foot beside it
 
 MOD SETTINGS (Game Settings > Mods > Rocket League Mechanics)
 -------------------------------------------------------------
-  Car           Octane / Dominus
-  Start Boost   100 / 33 (Rocket League spawn boost)
-  Chase Camera  Close / Normal / Far
+21 rows, saved under their key; Rocket League defaults in brackets:
+  Car                    Octane [default] / Dominus
+  Start Boost            100 [default] / 33
+  Jump (Pad)             A [default] / B / X / Y / LB / RB / LS / RS / D-pad (4 dirs)
+  Boost (Pad)            B [default] / A / X / Y / LB / RB / LS / RS / D-pad (4 dirs)
+  Powerslide (Pad)       X [default] / A / B / Y / LB / RB / LS / RS / D-pad (4 dirs)  (also free air roll)
+  Ball Cam (Pad)         Y [default] / A / B / X / LB / RB / LS / RS / D-pad (4 dirs)
+  Air Roll Left (Pad)    Unbound [default] / A / B / X / Y / LB / RB / LS / RS / D-pad (4 dirs)
+  Air Roll Right (Pad)   Unbound [default] / A / B / X / Y / LB / RB / LS / RS / D-pad (4 dirs)
+  Exit Car (Pad)         Back [default] / LS / RS / D-pad Down
+  Keyboard               Rocket League [default] / Classic (plugin)
+  Controller Deadzone    0.00..0.75 in 0.05 steps [default 0.20]
+  Dodge Deadzone         0.10..1.00 in 0.05 steps [default 0.80]
+  Steering Sensitivity   1.0, 1.1..2.0, 2.5, 3.0, 4.0..10.0 [default 1.0]
+  Aerial Sensitivity     1.0, 1.1..2.0, 2.5, 3.0, 4.0..10.0 [default 1.0]
+  Ball Cam               On [default] / Off  (state when entering the car)
+  Camera FOV             60, 70, 80, 90, 95, 100, 105, 110 deg horizontal [default 90]
+  Camera Distance        100, 150, 200, 250, 270, 300, 350, 400 uu [default 270]
+  Camera Height          40, 60, 80, 90, 100, 120, 140, 160, 200 uu [default 100]
+  Camera Angle           -15, -12, -10, -8, -6, -5, -4, -3, -2, -1, 0 deg [default -3]
+  Camera Stiffness       0.0..1.0 in 0.1 [default 0.5]
+  Swivel Speed           1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0 [default 2.5]
 
 CAR HITBOXES
 ------------

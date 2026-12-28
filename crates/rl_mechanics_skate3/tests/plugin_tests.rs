@@ -310,10 +310,10 @@ fn pad_spawn_enter_and_drive_with_hud_and_camera() {
     let out = tap_button(&mut game, &host, base.clone(), PAD_Y);
     assert!(out.possess && game.in_car(), "pad Y enters the car");
 
-    // Hold throttle on the right trigger + boost on X for 2 s.
+    // Hold throttle on the right trigger + boost on B (Rocket League default) for 2 s.
     let mut drive = base.clone();
     drive.right_trigger = 255;
-    drive.buttons = PAD_X;
+    drive.buttons = PAD_B;
     let mut out = Output::default();
     for _ in 0..120 {
         out = run(&mut game, &host, &drive);
@@ -328,14 +328,17 @@ fn pad_spawn_enter_and_drive_with_hud_and_camera() {
     let g = game_pos(car.pos);
     assert!(g.z > 30.0, "travelled forward: {g:?}");
     assert!(g.y.abs() < 0.02, "on the floor: {g:?}");
-    // Camera sits behind and above the car looking at it; focus streams around the car.
+    // Rocket League default camera: 100 uu high, 270 uu back (+ (1-stiffness)*120 uu at max
+    // speed = 330 uu), FOV 90 horizontal -> ~58.7 deg vertical at 16:9, angled 3 deg down.
     let focus = Vec3::from_array(out.focus);
     assert!((focus - g).length() < 0.25, "focus at the car (interpolated up to one tick behind): focus {focus:?} car {g:?}");
-    assert!(out.eye[1] > focus.y + 1.0, "camera above: {:?} vs focus {:?}", out.eye, out.focus);
-    assert!(out.eye[2] < focus.z - 2.0, "camera behind (car drives +Z): {:?} vs {:?}", out.eye, out.focus);
+    assert!((out.eye[1] - (focus.y + 1.0)).abs() < 0.01, "camera 100 uu above: {:?} vs focus {:?}", out.eye, out.focus);
+    assert!((focus.z - out.eye[2] - 3.3).abs() < 0.05, "camera 270 + 60 uu behind at top speed: {:?} vs {:?}", out.eye, out.focus);
+    assert!(out.eye[0].abs() < 0.01, "camera straight behind: {:?}", out.eye);
     let fwd = Vec3::from_array(out.forward);
-    assert!(fwd.z > 0.9 && fwd.y < -0.1, "camera looks forward/down: {fwd:?}");
-    assert!((out.fov_y_degrees - 80.0).abs() < 1.0);
+    let angle_down = (-fwd.y).asin().to_degrees();
+    assert!(fwd.z > 0.99 && (angle_down - 3.0).abs() < 0.01, "camera 3 deg down along +Z: {fwd:?}");
+    assert!((out.fov_y_degrees - 58.72).abs() < 0.1, "FOV 90 horizontal -> vertical at 16:9: {}", out.fov_y_degrees);
     assert!(!out.capture_mouse && !out.crosshair);
 
     // Left stick X positive steers right (+Y in core): hold for 0.5 s.
@@ -348,10 +351,10 @@ fn pad_spawn_enter_and_drive_with_hud_and_camera() {
     let car_after = game.car().unwrap().clone();
     assert!(car_after.forward().y > 0.2, "steered toward +Y: {:?}", car_after.forward());
     assert!(out.possess);
-    // HUD reflects the chosen camera profile setting (Far = 76 deg vertical).
-    game.set_setting("camera", 2);
+    // Camera FOV setting: 110 horizontal -> ~77.6 deg vertical at 16:9.
+    game.set_setting("camera_fov", 7);
     let out = run(&mut game, &host, &base);
-    assert!((out.fov_y_degrees - 76.0).abs() < 0.5, "far camera FOV: {}", out.fov_y_degrees);
+    assert!((out.fov_y_degrees - 77.55).abs() < 0.1, "FOV 110 horizontal vertical: {}", out.fov_y_degrees);
 }
 
 #[test]
@@ -362,19 +365,19 @@ fn keyboard_walk_jump_roll_and_recover_drive_the_core() {
     let out = enter_car_spawned(&mut game, &host, base.clone());
     assert!(out.possess);
 
-    // Keyboard: W + Shift for 1.5 s.
+    // Rocket League keyboard defaults: W + LMB (boost) for 1.5 s.
     let mut drive = base.clone();
     drive.keys[VK_W as usize] = 1;
-    drive.keys[VK_SHIFT as usize] = 1;
+    drive.keys[VK_LBUTTON as usize] = 1;
     for _ in 0..90 {
         run(&mut game, &host, &drive);
     }
     let before_jump = game.car().unwrap().clone();
     assert!(before_jump.is_on_ground && before_jump.forward_speed() > 1500.0, "speed {}", before_jump.forward_speed());
 
-    // Space jumps; holding it keeps the jump going for up to 0.2 s.
+    // RMB jumps; holding it keeps the jump going for up to 0.2 s.
     let mut jump = base.clone();
-    jump.keys[VK_SPACE as usize] = 1;
+    jump.keys[VK_RBUTTON as usize] = 1;
     let mut z_peak = 0.0f32;
     for _ in 0..12 {
         run(&mut game, &host, &jump);
@@ -422,7 +425,7 @@ fn hitbox_sweeps_stop_the_car_at_walls_and_map_bounds() {
 
     let mut drive = base.clone();
     drive.right_trigger = 255;
-    drive.buttons = PAD_X;
+    drive.buttons = PAD_B;
     for _ in 0..180 {
         run(&mut game, &host, &drive);
     }
@@ -456,7 +459,7 @@ fn hitbox_sweeps_stop_at_a_wall_straight_ahead() {
     assert!(out.possess);
     let mut drive = base.clone();
     drive.keys[VK_W as usize] = 1;
-    drive.keys[VK_SHIFT as usize] = 1;
+    drive.keys[VK_LBUTTON as usize] = 1;
     for _ in 0..120 {
         run(&mut game, &host, &drive);
     }
@@ -494,7 +497,7 @@ fn driving_into_the_ball_hits_it_with_the_real_hitbox() {
     let mut drive = base.clone();
     drive.pad_connected = true;
     drive.right_trigger = 255;
-    drive.buttons = PAD_X;
+    drive.buttons = PAD_B;
     let mut hit: Option<(rl_mechanics::CarState, rl_mechanics::BallState)> = None;
     for _ in 0..120 {
         run(&mut game, &host, &drive);
@@ -605,7 +608,7 @@ fn skater_mode_parks_the_car_and_keeps_the_ball_alive() {
     let mut drive = base.clone();
     drive.pad_connected = true;
     drive.right_trigger = 255;
-    drive.buttons = PAD_X;
+    drive.buttons = PAD_B;
     for _ in 0..40 {
         run(&mut game, &host, &drive);
     }
@@ -800,6 +803,474 @@ fn tap_frame(base: &FrameInput) -> FrameInput {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Rocket League settings: camera, keybinds, deadzones and sensitivities
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn camera_settings_shape_the_chase_camera() {
+    let host = MockWorld::open();
+    let mut game = Game::new("");
+    let base = frame(1.0 / 60.0);
+    let out = enter_car_spawned(&mut game, &host, base.clone());
+    assert!(out.possess);
+
+    // Defaults: 270 uu back, 100 uu up, 3 deg down, FOV 90 horizontal at 16:9.
+    let out = run(&mut game, &host, &base);
+    let focus = Vec3::from_array(out.focus);
+    assert!((out.eye[1] - (focus.y + 1.0)).abs() < 1e-3, "height 100 uu: {:?} vs {:?}", out.eye, out.focus);
+    assert!((focus.z - out.eye[2] - 2.7).abs() < 1e-3, "distance 270 uu: {:?} vs {:?}", out.eye, out.focus);
+    assert!((out.eye[0] - focus.x).abs() < 1e-3, "straight behind: {:?}", out.eye);
+    assert!((out.fov_y_degrees - 58.72).abs() < 0.05, "RL FOV 90 horizontal = 58.7 vertical: {}", out.fov_y_degrees);
+
+    // Distance 400 (7), height 200 (8), angle 0 (10), FOV 110 (7).
+    game.set_setting("camera_distance", 7);
+    game.set_setting("camera_height", 8);
+    game.set_setting("camera_angle", 10);
+    game.set_setting("camera_fov", 7);
+    let out = run(&mut game, &host, &base);
+    assert!((out.eye[1] - (focus.y + 2.0)).abs() < 1e-3, "height 200 uu: {:?}", out.eye);
+    assert!((focus.z - out.eye[2] - 4.0).abs() < 1e-3, "distance 400 uu: {:?}", out.eye);
+    let fwd = Vec3::from_array(out.forward);
+    assert!(fwd.z > 0.9999 && fwd.y.abs() < 1e-3, "angle 0 looks level forward: {fwd:?}");
+    assert!((out.fov_y_degrees - 77.55).abs() < 0.1, "FOV 110 horizontal: {}", out.fov_y_degrees);
+
+    // Angle -15 (0): the view tilts 15 deg down.
+    game.set_setting("camera_angle", 0);
+    let out = run(&mut game, &host, &base);
+    let fwd = Vec3::from_array(out.forward);
+    assert!(((-fwd.y).asin().to_degrees() - 15.0).abs() < 0.01, "angle -15: {fwd:?}");
+
+    // Aspect ratio: FOV is horizontal, so a 4:3 view has a taller vertical FOV than 16:9.
+    game.set_setting("camera_fov", 3); // 90
+    let mut narrow = base.clone();
+    narrow.aspect = 4.0 / 3.0;
+    let out = run(&mut game, &host, &narrow);
+    let expected_43 = 73.74f32; // 2 * atan(tan(45 deg) / (4/3))
+    assert!((out.fov_y_degrees - expected_43).abs() < 0.05, "90 hFOV at 4:3 = {expected_43}: {}", out.fov_y_degrees);
+
+    // Stiffness: 0.0 lets the camera trail 120 uu further at top speed; 1.0 holds 270 uu.
+    game.set_setting("camera_distance", 4); // 270
+    game.set_setting("camera_height", 4); // 100
+    game.set_setting("camera_angle", 7); // -3
+    game.set_setting("camera_stiffness", 0); // 0.0
+    let mut drive = base.clone();
+    drive.pad_connected = true;
+    drive.right_trigger = 255;
+    drive.buttons = PAD_B;
+    let mut out = Output::default();
+    for _ in 0..120 {
+        out = run(&mut game, &host, &drive);
+    }
+    let focus = Vec3::from_array(out.focus);
+    assert!((focus.z - out.eye[2] - 3.9).abs() < 0.05, "stiffness 0 trails 270 + 120 uu: {}", focus.z - out.eye[2]);
+    game.set_setting("camera_stiffness", 10); // 1.0
+    for _ in 0..5 {
+        out = run(&mut game, &host, &drive);
+    }
+    let focus = Vec3::from_array(out.focus);
+    assert!((focus.z - out.eye[2] - 2.7).abs() < 0.05, "stiffness 1 holds 270 uu: {}", focus.z - out.eye[2]);
+}
+
+#[test]
+fn right_stick_swivels_the_camera_at_the_swivel_speed_and_springs_back() {
+    let host = MockWorld::open();
+    let mut base = frame(1.0 / 60.0);
+    base.pad_connected = true;
+    let mut game = Game::new("");
+    let out = enter_car_spawned(&mut game, &host, base.clone());
+    assert!(out.possess);
+
+    // Default Swivel Speed 2.5 = 150 deg/s: right stick right for 0.5 s turns ~75 deg right.
+    let mut look = base.clone();
+    look.rx = 32767;
+    let mut out = Output::default();
+    for _ in 0..30 {
+        out = run(&mut game, &host, &look);
+    }
+    let fwd_core = Units::STOCK.dir_from_engine_yup(out.forward);
+    let yaw_deg = (-fwd_core.x).atan2(fwd_core.y).to_degrees();
+    assert!((yaw_deg - 75.0).abs() < 1.5, "swivelled right ~75 deg: {yaw_deg}");
+    let focus = Vec3::from_array(out.focus);
+    assert!(out.eye[0] > focus.x + 1.0, "camera orbited around the car: eye {:?} focus {:?}", out.eye, out.focus);
+
+    // Released: the camera springs back behind the car.
+    for _ in 0..90 {
+        out = run(&mut game, &host, &base);
+    }
+    let fwd_core = Units::STOCK.dir_from_engine_yup(out.forward);
+    assert!(fwd_core.x.abs() < 0.01, "sprung back behind the car: {fwd_core:?}");
+
+    // Swivel Speed 5.0 (index 8 = 300 deg/s): half the frames for the same 75 deg.
+    game.set_setting("camera_swivel_speed", 8);
+    for _ in 0..15 {
+        out = run(&mut game, &host, &look);
+    }
+    let fwd_core = Units::STOCK.dir_from_engine_yup(out.forward);
+    let yaw_deg = (-fwd_core.x).atan2(fwd_core.y).to_degrees();
+    assert!((yaw_deg - 75.0).abs() < 1.5, "swivel 5.0 turns 75 deg in 0.25 s: {yaw_deg}");
+}
+
+#[test]
+fn controller_keybinds_follow_the_settings() {
+    let host = MockWorld::open();
+    let mut base = frame(1.0 / 60.0);
+    base.pad_connected = true;
+
+    // Defaults: B boosts, X does not (X is powerslide), LB is unbound.
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    let mut rt = base.clone();
+    rt.right_trigger = 255;
+    for _ in 0..12 {
+        run(&mut game, &host, &rt);
+    }
+    assert_eq!(game.car().unwrap().boost.amount, 100.0, "no boost without B");
+    let mut x = rt.clone();
+    x.buttons = PAD_X;
+    for _ in 0..12 {
+        run(&mut game, &host, &x);
+    }
+    assert_eq!(game.car().unwrap().boost.amount, 100.0, "X is powerslide, not boost");
+    let mut b = rt.clone();
+    b.buttons = PAD_B;
+    for _ in 0..12 {
+        run(&mut game, &host, &b);
+    }
+    let boosted = game.car().unwrap().boost.amount;
+    assert!(boosted < 95.0, "B boosts: {boosted}");
+
+    // Rebind Boost to RB (index 5): B stops boosting and RB boosts.
+    game.set_setting("boost_btn", 5);
+    for _ in 0..10 {
+        run(&mut game, &host, &rt);
+    }
+    let settled = game.car().unwrap().boost.amount;
+    let mut b = rt.clone();
+    b.buttons = PAD_B;
+    for _ in 0..12 {
+        run(&mut game, &host, &b);
+    }
+    assert_eq!(game.car().unwrap().boost.amount, settled, "B unbound after rebinding Boost");
+    let mut rb = rt.clone();
+    rb.buttons = PAD_RB;
+    for _ in 0..12 {
+        run(&mut game, &host, &rb);
+    }
+    assert!(game.car().unwrap().boost.amount < settled - 4.0, "RB boosts now: {}", game.car().unwrap().boost.amount);
+
+    // Powerslide / handbrake: X by default; rebinding to LB moves it.
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    let mut x = base.clone();
+    x.buttons = PAD_X;
+    for _ in 0..10 {
+        run(&mut game, &host, &x);
+    }
+    assert!(game.car().unwrap().handbrake_val > 0.5, "X powerslides by default");
+    game.set_setting("powerslide_btn", 4); // LB
+    for _ in 0..40 {
+        run(&mut game, &host, &base);
+    }
+    for _ in 0..10 {
+        run(&mut game, &host, &x);
+    }
+    assert!(game.car().unwrap().handbrake_val < 0.05, "X released after rebinding powerslide");
+    let mut lb = base.clone();
+    lb.buttons = PAD_LB;
+    for _ in 0..10 {
+        run(&mut game, &host, &lb);
+    }
+    assert!(game.car().unwrap().handbrake_val > 0.5, "LB powerslides now");
+
+    // Jump: A by default; rebinding Jump to B swaps them.
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    tap_button(&mut game, &host, base.clone(), PAD_A);
+    assert!(!game.car().unwrap().is_on_ground, "A jumps by default");
+    tap_button(&mut game, &host, base.clone(), PAD_DPAD_UP);
+    run(&mut game, &host, &base);
+    assert!(game.car().unwrap().is_on_ground, "F8-style recover via D-pad Up");
+    game.set_setting("jump_btn", 1); // B
+    tap_button(&mut game, &host, base.clone(), PAD_A);
+    assert!(game.car().unwrap().is_on_ground, "A no longer jumps");
+    tap_button(&mut game, &host, base.clone(), PAD_B);
+    assert!(!game.car().unwrap().is_on_ground, "B jumps now");
+
+    // Air Roll Left: unbound by default; bound to LB (row index 5) it rolls the airborne car.
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    tap_button(&mut game, &host, base.clone(), PAD_A); // jump
+    let mut lb = base.clone();
+    lb.buttons = PAD_LB;
+    for _ in 0..6 {
+        run(&mut game, &host, &lb);
+    }
+    let up = game.car().unwrap().up();
+    assert!(up.x.abs() < 0.05 && up.y.abs() < 0.05, "LB does nothing while air roll is unbound: {up:?}");
+    game.set_setting("air_roll_l_btn", 5); // LB
+    for _ in 0..16 {
+        run(&mut game, &host, &lb);
+    }
+    let up = game.car().unwrap().up();
+    assert!(up.x.abs() > 0.1 || up.y.abs() > 0.1, "LB air-rolls left: {up:?}");
+
+    // Y toggles ball cam instead of exiting; Back (View) exits by default; Exit Car is rebindable.
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    host.clear_logs();
+    let mut y = base.clone();
+    y.buttons = PAD_Y;
+    run(&mut game, &host, &y);
+    run(&mut game, &host, &base);
+    assert!(game.in_car(), "Y no longer exits the car");
+    assert!(host.find("ball cam off"), "Y toggles ball cam: {:?}", host.logs());
+    let mut back = base.clone();
+    back.buttons = PAD_BACK;
+    let out = run(&mut game, &host, &back);
+    assert!(!out.possess && out.place.is_some() && !game.in_car(), "Back exits the car");
+
+    let mut game = Game::new("");
+    game.set_setting("exit_btn", 3); // D-pad Down
+    enter_car_spawned(&mut game, &host, base.clone());
+    let mut down = base.clone();
+    down.buttons = PAD_DPAD_DOWN;
+    let out = run(&mut game, &host, &down);
+    assert!(!out.possess && out.place.is_some() && !game.in_car(), "D-pad Down exits when bound to Exit Car");
+}
+
+#[test]
+fn ball_cam_aims_at_the_ball_and_toggles() {
+    let host = MockWorld::open();
+    let mut base = frame(1.0 / 60.0);
+    base.pad_connected = true;
+
+    // Ball cam is On by default: with a ball the camera trails the car on the ball line and looks
+    // at the ball centre.
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    tap_keys(&mut game, &host, base.clone(), &[VK_F6]);
+    let out = run(&mut game, &host, &base);
+    let ball = Vec3::from_array(Units::STOCK.pos_to_engine_yup(game.ball().unwrap().pos));
+    let eye = Vec3::from_array(out.eye);
+    let expected = (ball - eye).normalize();
+    let fwd = Vec3::from_array(out.forward);
+    assert!((fwd - expected).length() < 1e-3, "ball cam looks at the ball: {fwd:?} vs {expected:?}");
+    let focus = Vec3::from_array(out.focus);
+    assert!((eye.y - (focus.y + 1.0)).abs() < 1e-3, "height 100 uu: {eye:?}");
+    assert!((eye.z - (focus.z - 2.7)).abs() < 1e-3, "ball ahead (+Z): camera 270 uu behind: {eye:?} vs {focus:?}");
+    assert!(out.possess);
+
+    // Y toggles ball cam off: back to the car cam (3 deg down along +Z).
+    tap_button(&mut game, &host, base.clone(), PAD_Y);
+    let out = run(&mut game, &host, &base);
+    let fwd = Vec3::from_array(out.forward);
+    assert!(fwd.z > 0.99 && fwd.y < -0.04 && fwd.y > -0.07, "ball cam off -> car cam: {fwd:?}");
+    assert!(host.find("ball cam off"), "logs: {:?}", host.logs());
+
+    // Space (Rocket League keyboard) toggles it back on.
+    tap_keys(&mut game, &host, base.clone(), &[VK_SPACE]);
+    let out = run(&mut game, &host, &base);
+    let ball = Vec3::from_array(Units::STOCK.pos_to_engine_yup(game.ball().unwrap().pos));
+    let eye = Vec3::from_array(out.eye);
+    let expected = (ball - eye).normalize();
+    assert!((Vec3::from_array(out.forward) - expected).length() < 1e-3, "Space toggles ball cam on");
+    assert!(host.find("ball cam on"), "logs: {:?}", host.logs());
+
+    // Ball Cam setting Off: entering starts in car cam; Y turns ball cam on at runtime.
+    let mut game = Game::new("");
+    game.set_setting("ball_cam", 1);
+    enter_car_spawned(&mut game, &host, base.clone());
+    tap_keys(&mut game, &host, base.clone(), &[VK_F6]);
+    let out = run(&mut game, &host, &base);
+    let fwd = Vec3::from_array(out.forward);
+    assert!(fwd.z > 0.99 && fwd.y < -0.04, "Ball Cam Off starts in car cam: {fwd:?}");
+    tap_button(&mut game, &host, base.clone(), PAD_Y);
+    let out = run(&mut game, &host, &base);
+    let ball = Vec3::from_array(Units::STOCK.pos_to_engine_yup(game.ball().unwrap().pos));
+    let eye = Vec3::from_array(out.eye);
+    let expected = (ball - eye).normalize();
+    assert!((Vec3::from_array(out.forward) - expected).length() < 1e-3, "Y turns ball cam on");
+}
+
+#[test]
+fn keyboard_layout_setting_switches_between_rocket_league_and_classic() {
+    let host = MockWorld::open();
+    let base = frame(1.0 / 60.0);
+
+    // Classic (plugin): W + Shift boost, C powerslides, Space jumps, arrows pitch/yaw, Q/E roll.
+    let mut game = Game::new("");
+    game.set_setting("keyboard_layout", 1);
+    enter_car_spawned(&mut game, &host, base.clone());
+    let mut drive = base.clone();
+    drive.keys[VK_W as usize] = 1;
+    drive.keys[VK_SHIFT as usize] = 1;
+    for _ in 0..60 {
+        run(&mut game, &host, &drive);
+    }
+    let car = game.car().unwrap().clone();
+    assert!(car.boost.amount < 100.0, "Shift boosts in Classic: {}", car.boost.amount);
+    assert!(car.forward_speed() > 1500.0, "W drives in Classic: {}", car.forward_speed());
+    let mut c = base.clone();
+    c.keys[VK_C as usize] = 1;
+    for _ in 0..10 {
+        run(&mut game, &host, &c);
+    }
+    assert!(game.car().unwrap().handbrake_val > 0.5, "C powerslides in Classic");
+    let mut space = base.clone();
+    space.keys[VK_SPACE as usize] = 1;
+    let mut z_peak = 0.0f32;
+    for _ in 0..8 {
+        run(&mut game, &host, &space);
+        z_peak = z_peak.max(game.car().unwrap().pos.z);
+    }
+    assert!(!game.car().unwrap().is_on_ground && z_peak > 10.0, "Space jumps in Classic: z_peak {z_peak}");
+    let mut up = base.clone();
+    up.keys[VK_UP as usize] = 1;
+    for _ in 0..10 {
+        run(&mut game, &host, &up);
+    }
+    assert!(game.car().unwrap().forward().z > 0.05, "Up arrow pitches the nose up in Classic: {:?}", game.car().unwrap().forward());
+
+    // Rocket League layout (default): Shift is powerslide (not boost), Space toggles ball cam
+    // (does not jump), RMB jumps, and W/S/A/D pitch and yaw in the air.
+    let mut game = Game::new("");
+    enter_car_spawned(&mut game, &host, base.clone());
+    let mut shift = base.clone();
+    shift.keys[VK_W as usize] = 1;
+    shift.keys[VK_SHIFT as usize] = 1;
+    for _ in 0..30 {
+        run(&mut game, &host, &shift);
+    }
+    assert_eq!(game.car().unwrap().boost.amount, 100.0, "Shift is powerslide, not boost, in the RL layout");
+    tap_keys(&mut game, &host, base.clone(), &[VK_SPACE]);
+    assert!(game.car().unwrap().is_on_ground, "Space does not jump in the RL layout");
+    assert!(host.find("ball cam off"), "Space toggles ball cam in the RL layout: {:?}", host.logs());
+    let mut ps = base.clone();
+    ps.keys[VK_SHIFT as usize] = 1;
+    for _ in 0..10 {
+        run(&mut game, &host, &ps);
+    }
+    assert!(game.car().unwrap().handbrake_val > 0.5, "LShift powerslides in the RL layout");
+    let mut jump = base.clone();
+    jump.keys[VK_RBUTTON as usize] = 1;
+    for _ in 0..6 {
+        run(&mut game, &host, &jump);
+    }
+    assert!(!game.car().unwrap().is_on_ground, "RMB jumps in the RL layout");
+    let mut w = base.clone();
+    w.keys[VK_W as usize] = 1;
+    for _ in 0..12 {
+        run(&mut game, &host, &w);
+    }
+    assert!(game.car().unwrap().forward().z < -0.05, "W pitches the nose down in the air: {:?}", game.car().unwrap().forward());
+    let mut d = base.clone();
+    d.keys[VK_D as usize] = 1;
+    let x_before = game.car().unwrap().forward().x;
+    for _ in 0..12 {
+        run(&mut game, &host, &d);
+    }
+    assert!(
+        game.car().unwrap().forward().x < x_before - 0.05,
+        "D yaws right in the air (-X): {:?} -> {:?}",
+        x_before,
+        game.car().unwrap().forward()
+    );
+}
+
+#[test]
+fn deadzone_dodge_deadzone_and_sensitivities_change_the_drive() {
+    let host = MockWorld::open();
+    let base = frame(1.0 / 60.0);
+
+    let turn = |deadzone: usize, sens: usize, lx: i16, frames: usize| {
+        let mut g = Game::new("");
+        g.set_setting("deadzone", deadzone as u32);
+        g.set_setting("steering_sensitivity", sens as u32);
+        enter_car_spawned(&mut g, &host, base.clone());
+        let mut f = base.clone();
+        f.pad_connected = true;
+        f.right_trigger = 200;
+        f.lx = lx;
+        for _ in 0..frames {
+            run(&mut g, &host, &f);
+        }
+        g.car().unwrap().forward()
+    };
+
+    // The car faces core +Y; steering right (positive yaw) turns its nose toward -X.
+    // Controller Deadzone 0.20 (index 4) by default: an 18% stick does nothing.
+    let inside = turn(4, 0, 6000, 30);
+    assert!(inside.x.abs() < 1e-4, "18% stick inside the 0.20 deadzone: {inside:?}");
+    // Deadzone 0.05 (index 1): the same 18% stick steers right.
+    let outside = turn(1, 0, 6000, 40);
+    assert!(outside.x < -0.03, "18% stick steers right with a 0.05 deadzone: {outside:?}");
+
+    // Steering Sensitivity 2.0 (index 10): a half stick turns exactly like full stick at 1.0.
+    let full = turn(0, 0, 32767, 30);
+    let half_10 = turn(0, 0, 16384, 30);
+    let half_20 = turn(0, 10, 16384, 30);
+    assert!(full.x < -0.3, "full stick turns right: {full:?}");
+    assert!(half_10.x < -0.05 && half_10.x > full.x + 0.1, "half stick at 1.0 turns less: {half_10:?} vs {full:?}");
+    assert!((half_20 - full).length() < 1e-4, "half stick at 2.0 == full stick at 1.0: {half_20:?} vs {full:?}");
+
+    // Aerial Sensitivity: 2.0 (index 10) rotates the airborne car much faster for the same stick.
+    let fly = |sens: usize| {
+        let mut g = Game::new("");
+        g.set_setting("deadzone", 0);
+        g.set_setting("aerial_sensitivity", sens as u32);
+        enter_car_spawned(&mut g, &host, base.clone());
+        let mut j = base.clone();
+        j.pad_connected = true;
+        j.buttons = PAD_A;
+        run(&mut g, &host, &j);
+        let mut air = base.clone();
+        air.pad_connected = true;
+        air.ly = 32767;
+        // Short window (6 frames) so the angular-speed clamp (5.5 rad/s) does not hide the ratio.
+        for _ in 0..6 {
+            run(&mut g, &host, &air);
+        }
+        g.car().unwrap().clone()
+    };
+    let c1 = fly(0);
+    let c2 = fly(10);
+    assert!(c1.ang_vel.length() > 1.0, "sensitivity 1.0 rotates: {:?}", c1.ang_vel);
+    assert!(
+        c2.ang_vel.length() > c1.ang_vel.length() * 1.5,
+        "sensitivity 2.0 rotates faster: {:?} vs {:?}",
+        c2.ang_vel.length(),
+        c1.ang_vel.length()
+    );
+
+    // Dodge Deadzone: half stick forward + jump in the air is a double jump at 0.80 (default,
+    // index 14) and a forward dodge at 0.50 (index 8), with the controller deadzone at 0.00.
+    let second_jump = |dodge: usize| {
+        let mut g = Game::new("");
+        g.set_setting("deadzone", 0);
+        g.set_setting("dodge_deadzone", dodge as u32);
+        enter_car_spawned(&mut g, &host, base.clone());
+        let mut j = base.clone();
+        j.pad_connected = true;
+        j.buttons = PAD_A;
+        run(&mut g, &host, &j);
+        let mut air = base.clone();
+        air.pad_connected = true;
+        for _ in 0..4 {
+            run(&mut g, &host, &air); // release A
+        }
+        air.ly = 16384; // half stick forward (nose down)
+        let mut press = air.clone();
+        press.buttons = PAD_A;
+        run(&mut g, &host, &press);
+        g.car().unwrap().clone()
+    };
+    let dj = second_jump(14); // 0.80
+    assert!(dj.has_double_jumped && !dj.has_flipped, "0.80 dodge deadzone: half stick = double jump");
+    let flip = second_jump(8); // 0.50
+    assert!(flip.has_flipped && !flip.has_double_jumped, "0.50 dodge deadzone: half stick = dodge");
+}
+
+// ---------------------------------------------------------------------------------------------
 // C ABI round trip through the exported table
 // ---------------------------------------------------------------------------------------------
 
@@ -929,7 +1400,7 @@ fn c_abi_create_frame_destroy_round_trip() {
     assert_eq!(out.possess, 1, "possess after entering");
     let hud = unsafe { CStr::from_ptr(out.hud.as_ptr()) }.to_str().unwrap();
     assert!(hud.starts_with("Dominus"), "hud via C ABI: {hud}");
-    assert!(out.fov_y_degrees > 60.0 && out.fov_y_degrees < 100.0);
+    assert!(out.fov_y_degrees > 55.0 && out.fov_y_degrees < 62.0, "FOV 90 horizontal at 16:9: {}", out.fov_y_degrees);
     assert!(out.eye.iter().all(|v| v.is_finite()) && out.forward.iter().all(|v| v.is_finite()));
     let fl = (out.forward[0] * out.forward[0] + out.forward[1] * out.forward[1] + out.forward[2] * out.forward[2]).sqrt();
     assert!((fl - 1.0).abs() < 1e-3, "unit forward: {fl}");

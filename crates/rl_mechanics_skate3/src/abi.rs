@@ -185,7 +185,7 @@ pub struct S3PluginApi {
 // Settings rows
 // ---------------------------------------------------------------------------------------------
 
-const SETTING_COUNT: usize = 3;
+const SETTING_COUNT: usize = 21;
 
 #[repr(transparent)]
 struct SyncSettings([S3PluginSetting; SETTING_COUNT]);
@@ -198,25 +198,82 @@ macro_rules! cstr_ptr {
     };
 }
 
+macro_rules! setting {
+    ($key:literal, $title:literal, $values:literal, $default:literal) => {
+        S3PluginSetting {
+            key: cstr_ptr!($key),
+            title: cstr_ptr!($title),
+            values: cstr_ptr!($values),
+            default_index: $default,
+        }
+    };
+}
+
+/// The mod's page rows (`Game Settings > Mods > Rocket League Mechanics`). Values and defaults
+/// mirror the Rocket League defaults and the option tables in [`crate::game`] (A=0, B=1, X=2,
+/// Y=3, LB=4, RB=5, LS=6, RS=7, D-pad Up/Down/Left/Right = 8..11; air roll rows put Unbound at 0).
 static SETTINGS: SyncSettings = SyncSettings([
-    S3PluginSetting {
-        key: cstr_ptr!("car"),
-        title: cstr_ptr!("Car"),
-        values: cstr_ptr!("Octane\nDominus"),
-        default_index: 0,
-    },
-    S3PluginSetting {
-        key: cstr_ptr!("start_boost"),
-        title: cstr_ptr!("Start Boost"),
-        values: cstr_ptr!("100\n33"),
-        default_index: 0,
-    },
-    S3PluginSetting {
-        key: cstr_ptr!("camera"),
-        title: cstr_ptr!("Chase Camera"),
-        values: cstr_ptr!("Close\nNormal\nFar"),
-        default_index: 1,
-    },
+    setting!("car", "Car", "Octane\nDominus", 0),
+    setting!("start_boost", "Start Boost", "100\n33", 0),
+    setting!("jump_btn", "Jump (Pad)", "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 0),
+    setting!("boost_btn", "Boost (Pad)", "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 1),
+    setting!("powerslide_btn", "Powerslide (Pad)", "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 2),
+    setting!("ball_cam_btn", "Ball Cam (Pad)", "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 3),
+    setting!(
+        "air_roll_l_btn",
+        "Air Roll Left (Pad)",
+        "Unbound\nA\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right",
+        0
+    ),
+    setting!(
+        "air_roll_r_btn",
+        "Air Roll Right (Pad)",
+        "Unbound\nA\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right",
+        0
+    ),
+    setting!("exit_btn", "Exit Car (Pad)", "Back\nLS\nRS\nD-pad Down", 0),
+    setting!("keyboard_layout", "Keyboard", "Rocket League\nClassic (plugin)", 0),
+    setting!(
+        "deadzone",
+        "Controller Deadzone",
+        "0.00\n0.05\n0.10\n0.15\n0.20\n0.25\n0.30\n0.35\n0.40\n0.45\n0.50\n0.55\n0.60\n0.65\n0.70\n0.75",
+        4
+    ),
+    setting!(
+        "dodge_deadzone",
+        "Dodge Deadzone",
+        "0.10\n0.15\n0.20\n0.25\n0.30\n0.35\n0.40\n0.45\n0.50\n0.55\n0.60\n0.65\n0.70\n0.75\n0.80\n0.85\n0.90\n0.95\n1.00",
+        14
+    ),
+    setting!(
+        "steering_sensitivity",
+        "Steering Sensitivity",
+        "1.0\n1.1\n1.2\n1.3\n1.4\n1.5\n1.6\n1.7\n1.8\n1.9\n2.0\n2.5\n3.0\n4.0\n5.0\n6.0\n7.0\n8.0\n9.0\n10.0",
+        0
+    ),
+    setting!(
+        "aerial_sensitivity",
+        "Aerial Sensitivity",
+        "1.0\n1.1\n1.2\n1.3\n1.4\n1.5\n1.6\n1.7\n1.8\n1.9\n2.0\n2.5\n3.0\n4.0\n5.0\n6.0\n7.0\n8.0\n9.0\n10.0",
+        0
+    ),
+    setting!("ball_cam", "Ball Cam", "On\nOff", 0),
+    setting!("camera_fov", "Camera FOV", "60\n70\n80\n90\n95\n100\n105\n110", 3),
+    setting!("camera_distance", "Camera Distance", "100\n150\n200\n250\n270\n300\n350\n400", 4),
+    setting!("camera_height", "Camera Height", "40\n60\n80\n90\n100\n120\n140\n160\n200", 4),
+    setting!("camera_angle", "Camera Angle", "-15\n-12\n-10\n-8\n-6\n-5\n-4\n-3\n-2\n-1\n0", 7),
+    setting!(
+        "camera_stiffness",
+        "Camera Stiffness",
+        "0.0\n0.1\n0.2\n0.3\n0.4\n0.5\n0.6\n0.7\n0.8\n0.9\n1.0",
+        5
+    ),
+    setting!(
+        "camera_swivel_speed",
+        "Swivel Speed",
+        "1.0\n1.5\n2.0\n2.5\n3.0\n3.5\n4.0\n4.5\n5.0\n6.0\n7.0\n8.0\n9.0\n10.0",
+        3
+    ),
 ]);
 
 /// Version of the plugin, as a NUL-terminated header C string and a Rust `&str`.
@@ -347,7 +404,7 @@ unsafe extern "C" fn plugin_create(host: *const S3PluginHost) -> *mut c_void {
         let game = Game::new(&test);
         let instance = Box::new(Instance { game, host: ffi_host });
         instance.host.say(&format!(
-            "rl-mechanics plugin {} ready: Skate 3 CE plugin ABI {}, 1 uu = 0.01 m, 120 Hz, {}; controls: spawn car F5/D-pad Up, ball F6/D-pad Down, enter/exit F/Y, switch car F7, boost Shift/X/RB, jump Space/A, handbrake C/B, roll Q/E or D-pad L/R{}",
+            "rl-mechanics plugin {} ready: Skate 3 CE plugin ABI {}, 1 uu = 0.01 m, 120 Hz, {}; controls: spawn car F5/D-pad Up, ball F6/D-pad Down, enter car F/Y, switch car F7, exit car F/Enter/pad Back (rebindable); Rocket League pad: A jump, B boost, X powerslide, Y ball cam, stick steer/air, triggers throttle/reverse; keyboard: W/S/A/D, LMB boost, RMB jump, LShift powerslide, Space ball cam, Q/E air roll{}",
             PLUGIN_VERSION,
             S3PLUGIN_ABI_VERSION,
             draw_report,
@@ -547,9 +604,141 @@ mod tests {
         assert_eq!(version, PLUGIN_VERSION);
         let settings = unsafe { std::slice::from_raw_parts(api.settings, api.setting_count as usize) };
         let keys: Vec<String> = settings.iter().map(|s| unsafe { CStr::from_ptr(s.key) }.to_string_lossy().into_owned()).collect();
-        assert_eq!(keys, ["car", "start_boost", "camera"]);
+        assert_eq!(
+            keys,
+            [
+                "car",
+                "start_boost",
+                "jump_btn",
+                "boost_btn",
+                "powerslide_btn",
+                "ball_cam_btn",
+                "air_roll_l_btn",
+                "air_roll_r_btn",
+                "exit_btn",
+                "keyboard_layout",
+                "deadzone",
+                "dodge_deadzone",
+                "steering_sensitivity",
+                "aerial_sensitivity",
+                "ball_cam",
+                "camera_fov",
+                "camera_distance",
+                "camera_height",
+                "camera_angle",
+                "camera_stiffness",
+                "camera_swivel_speed",
+            ]
+        );
+        let pad = "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right";
+        let extra = "Unbound\nA\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right";
+        let sens = "1.0\n1.1\n1.2\n1.3\n1.4\n1.5\n1.6\n1.7\n1.8\n1.9\n2.0\n2.5\n3.0\n4.0\n5.0\n6.0\n7.0\n8.0\n9.0\n10.0";
         let values: Vec<String> = settings.iter().map(|s| unsafe { CStr::from_ptr(s.values) }.to_string_lossy().into_owned()).collect();
-        assert_eq!(values, ["Octane\nDominus", "100\n33", "Close\nNormal\nFar"]);
-        assert_eq!(settings.iter().map(|s| s.default_index).collect::<Vec<_>>(), [0, 0, 1]);
+        assert_eq!(
+            values,
+            [
+                "Octane\nDominus",
+                "100\n33",
+                pad,
+                pad,
+                pad,
+                pad,
+                extra,
+                extra,
+                "Back\nLS\nRS\nD-pad Down",
+                "Rocket League\nClassic (plugin)",
+                "0.00\n0.05\n0.10\n0.15\n0.20\n0.25\n0.30\n0.35\n0.40\n0.45\n0.50\n0.55\n0.60\n0.65\n0.70\n0.75",
+                "0.10\n0.15\n0.20\n0.25\n0.30\n0.35\n0.40\n0.45\n0.50\n0.55\n0.60\n0.65\n0.70\n0.75\n0.80\n0.85\n0.90\n0.95\n1.00",
+                sens,
+                sens,
+                "On\nOff",
+                "60\n70\n80\n90\n95\n100\n105\n110",
+                "100\n150\n200\n250\n270\n300\n350\n400",
+                "40\n60\n80\n90\n100\n120\n140\n160\n200",
+                "-15\n-12\n-10\n-8\n-6\n-5\n-4\n-3\n-2\n-1\n0",
+                "0.0\n0.1\n0.2\n0.3\n0.4\n0.5\n0.6\n0.7\n0.8\n0.9\n1.0",
+                "1.0\n1.5\n2.0\n2.5\n3.0\n3.5\n4.0\n4.5\n5.0\n6.0\n7.0\n8.0\n9.0\n10.0",
+            ]
+        );
+        let d = crate::game::Settings::default();
+        assert_eq!(
+            settings.iter().map(|s| s.default_index as usize).collect::<Vec<_>>(),
+            vec![
+                d.car,
+                d.start_boost,
+                d.jump_btn,
+                d.boost_btn,
+                d.powerslide_btn,
+                d.ball_cam_btn,
+                d.air_roll_l_btn,
+                d.air_roll_r_btn,
+                d.exit_btn,
+                d.keyboard_layout,
+                d.deadzone,
+                d.dodge_deadzone,
+                d.steering_sensitivity,
+                d.aerial_sensitivity,
+                d.ball_cam,
+                d.camera_fov,
+                d.camera_distance,
+                d.camera_height,
+                d.camera_angle,
+                d.camera_stiffness,
+                d.camera_swivel_speed,
+            ],
+            "defaults stay in sync with Settings::default()"
+        );
+    }
+
+    #[test]
+    fn settings_rows_match_game_option_tables_and_rl_defaults() {
+        use crate::game::*;
+        let rows = &SETTINGS.0;
+        let row = |key: &str| {
+            rows.iter()
+                .find(|s| unsafe { CStr::from_ptr(s.key) }.to_str().unwrap() == key)
+                .unwrap_or_else(|| panic!("missing row {key}"))
+        };
+        let count = |key: &str| unsafe { CStr::from_ptr(row(key).values) }.to_str().unwrap().lines().count();
+        assert_eq!(count("jump_btn"), PAD_BUTTON_MASKS.len());
+        assert_eq!(count("boost_btn"), PAD_BUTTON_MASKS.len());
+        assert_eq!(count("powerslide_btn"), PAD_BUTTON_MASKS.len());
+        assert_eq!(count("ball_cam_btn"), PAD_BUTTON_MASKS.len());
+        assert_eq!(count("air_roll_l_btn"), PAD_BUTTON_MASKS.len() + 1);
+        assert_eq!(count("air_roll_r_btn"), PAD_BUTTON_MASKS.len() + 1);
+        assert_eq!(count("exit_btn"), EXIT_BUTTON_MASKS.len());
+        assert_eq!(count("keyboard_layout"), KEYBOARD_LAYOUTS.len());
+        assert_eq!(count("deadzone"), DEADZONE_VALUES.len());
+        assert_eq!(count("dodge_deadzone"), DODGE_DEADZONE_VALUES.len());
+        assert_eq!(count("steering_sensitivity"), SENSITIVITY_VALUES.len());
+        assert_eq!(count("aerial_sensitivity"), SENSITIVITY_VALUES.len());
+        assert_eq!(count("camera_fov"), FOV_VALUES.len());
+        assert_eq!(count("camera_distance"), CAMERA_DISTANCE_VALUES.len());
+        assert_eq!(count("camera_height"), CAMERA_HEIGHT_VALUES.len());
+        assert_eq!(count("camera_angle"), CAMERA_ANGLE_VALUES.len());
+        assert_eq!(count("camera_stiffness"), CAMERA_STIFFNESS_VALUES.len());
+        assert_eq!(count("camera_swivel_speed"), CAMERA_SWIVEL_SPEED_VALUES.len());
+
+        // Rocket League defaults (March 2020 v1.74 presets and stock binds).
+        let d = Settings::default();
+        assert_eq!(d.jump_mask(), PAD_A);
+        assert_eq!(d.boost_mask(), PAD_B);
+        assert_eq!(d.powerslide_mask(), PAD_X);
+        assert_eq!(d.ball_cam_mask(), PAD_Y);
+        assert_eq!(d.air_roll_l_mask(), 0, "air roll left unbound by default");
+        assert_eq!(d.air_roll_r_mask(), 0, "air roll right unbound by default");
+        assert_eq!(d.exit_mask(), PAD_BACK);
+        assert!(d.rocket_league_keyboard());
+        assert_eq!(d.deadzone_value(), 0.20);
+        assert_eq!(d.dodge_deadzone_value(), 0.80);
+        assert_eq!(d.steering_sensitivity_value(), 1.0);
+        assert_eq!(d.aerial_sensitivity_value(), 1.0);
+        assert!(d.ball_cam_on());
+        assert_eq!(d.camera_fov_value(), 90.0);
+        assert_eq!(d.camera_distance_value(), 270.0);
+        assert_eq!(d.camera_height_value(), 100.0);
+        assert_eq!(d.camera_angle_value(), -3.0);
+        assert_eq!(d.camera_stiffness_value(), 0.5);
+        assert_eq!(d.camera_swivel_speed_value(), 2.5);
     }
 }

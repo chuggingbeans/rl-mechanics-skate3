@@ -42,6 +42,10 @@ pub const PAD_DPAD_UP: u16 = 0x0001;
 pub const PAD_DPAD_DOWN: u16 = 0x0002;
 pub const PAD_DPAD_LEFT: u16 = 0x0004;
 pub const PAD_DPAD_RIGHT: u16 = 0x0008;
+pub const PAD_START: u16 = 0x0010;
+pub const PAD_BACK: u16 = 0x0020;
+pub const PAD_LS: u16 = 0x0040;
+pub const PAD_RS: u16 = 0x0080;
 pub const PAD_LB: u16 = 0x0100;
 pub const PAD_RB: u16 = 0x0200;
 pub const PAD_A: u16 = 0x1000;
@@ -49,7 +53,9 @@ pub const PAD_B: u16 = 0x2000;
 pub const PAD_X: u16 = 0x4000;
 pub const PAD_Y: u16 = 0x8000;
 
-// Virtual keys (`S3PluginFrame::keys`).
+// Virtual keys (`S3PluginFrame::keys`; the mouse buttons are VK_LBUTTON..VK_XBUTTON2).
+pub const VK_LBUTTON: u8 = 0x01;
+pub const VK_RBUTTON: u8 = 0x02;
 pub const VK_RETURN: u8 = 0x0D;
 pub const VK_SHIFT: u8 = 0x10;
 pub const VK_CONTROL: u8 = 0x11;
@@ -59,6 +65,7 @@ pub const VK_UP: u8 = 0x26;
 pub const VK_RIGHT: u8 = 0x27;
 pub const VK_DOWN: u8 = 0x28;
 pub const VK_A: u8 = 0x41;
+pub const VK_B: u8 = 0x42;
 pub const VK_C: u8 = 0x43;
 pub const VK_D: u8 = 0x44;
 pub const VK_E: u8 = 0x45;
@@ -127,17 +134,203 @@ impl CarChoice {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Settings (rows on Game Settings > Mods > Rocket League Mechanics), Rocket League defaults.
+// ---------------------------------------------------------------------------------------------
+
+/// Pad buttons a car action can be bound to; the index is the option index in that row.
+pub const PAD_BUTTON_MASKS: [u16; 12] = [
+    PAD_A,
+    PAD_B,
+    PAD_X,
+    PAD_Y,
+    PAD_LB,
+    PAD_RB,
+    PAD_LS,
+    PAD_RS,
+    PAD_DPAD_UP,
+    PAD_DPAD_DOWN,
+    PAD_DPAD_LEFT,
+    PAD_DPAD_RIGHT,
+];
+/// Exit-car choices on the pad (index 0 = Back / View).
+pub const EXIT_BUTTON_MASKS: [u16; 4] = [PAD_BACK, PAD_LS, PAD_RS, PAD_DPAD_DOWN];
+/// Rocket League Controller Deadzone: 0.00..0.75 in 0.05 steps (default 0.20).
+pub const DEADZONE_VALUES: [f32; 16] = [
+    0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75,
+];
+/// Rocket League Dodge Deadzone: 0.10..1.00 in 0.05 steps (default 0.80).
+pub const DODGE_DEADZONE_VALUES: [f32; 19] = [
+    0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00,
+];
+/// Rocket League Steering / Aerial Sensitivity: 1.00..10.00 (default 1.00).
+pub const SENSITIVITY_VALUES: [f32; 20] = [
+    1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0,
+];
+/// Rocket League Camera FOV: 60..110 horizontal degrees (default 90).
+pub const FOV_VALUES: [f32; 8] = [60.0, 70.0, 80.0, 90.0, 95.0, 100.0, 105.0, 110.0];
+/// Rocket League Camera Distance: 100..400 uu (default 270).
+pub const CAMERA_DISTANCE_VALUES: [f32; 8] = [100.0, 150.0, 200.0, 250.0, 270.0, 300.0, 350.0, 400.0];
+/// Rocket League Camera Height: 40..200 uu (default 100).
+pub const CAMERA_HEIGHT_VALUES: [f32; 9] = [40.0, 60.0, 80.0, 90.0, 100.0, 120.0, 140.0, 160.0, 200.0];
+/// Rocket League Camera Angle: -15..0 degrees (default -3; negative tilts the view down).
+pub const CAMERA_ANGLE_VALUES: [f32; 11] = [-15.0, -12.0, -10.0, -8.0, -6.0, -5.0, -4.0, -3.0, -2.0, -1.0, 0.0];
+/// Rocket League Camera Stiffness: 0..1 (default 0.5).
+pub const CAMERA_STIFFNESS_VALUES: [f32; 11] = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
+/// Rocket League Camera Swivel Speed: 1..10 (default 2.5).
+pub const CAMERA_SWIVEL_SPEED_VALUES: [f32; 14] = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+/// Keyboard layouts: Rocket League defaults, or the plugin's original Classic layout.
+pub const KEYBOARD_LAYOUTS: [&str; 2] = ["Rocket League", "Classic (plugin)"];
+
 /// Plugin settings (rows on Game Settings > Mods > Rocket League Mechanics), as indices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub car: usize,
     pub start_boost: usize,
-    pub camera: usize,
+    /// Pad keybinds (RL defaults: A jump, B boost, X powerslide, Y ball cam, air roll L/R unbound).
+    pub jump_btn: usize,
+    pub boost_btn: usize,
+    pub powerslide_btn: usize,
+    pub ball_cam_btn: usize,
+    pub air_roll_l_btn: usize,
+    pub air_roll_r_btn: usize,
+    pub exit_btn: usize,
+    /// 0 = Rocket League keyboard defaults, 1 = Classic (plugin).
+    pub keyboard_layout: usize,
+    pub deadzone: usize,
+    pub dodge_deadzone: usize,
+    pub steering_sensitivity: usize,
+    pub aerial_sensitivity: usize,
+    /// Ball cam when entering the car: 0 = On (RL default), 1 = Off.
+    pub ball_cam: usize,
+    pub camera_fov: usize,
+    pub camera_distance: usize,
+    pub camera_height: usize,
+    pub camera_angle: usize,
+    pub camera_stiffness: usize,
+    pub camera_swivel_speed: usize,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { car: 0, start_boost: 0, camera: 1 }
+        Self {
+            car: 0,           // Octane
+            start_boost: 0,   // 100
+            jump_btn: 0,      // A
+            boost_btn: 1,     // B
+            powerslide_btn: 2, // X
+            ball_cam_btn: 3,  // Y
+            air_roll_l_btn: 0, // Unbound
+            air_roll_r_btn: 0, // Unbound
+            exit_btn: 0,      // Back
+            keyboard_layout: 0, // Rocket League
+            deadzone: 4,      // 0.20
+            dodge_deadzone: 14, // 0.80
+            steering_sensitivity: 0, // 1.00
+            aerial_sensitivity: 0,   // 1.00
+            ball_cam: 0,      // On
+            camera_fov: 3,    // 90 (horizontal)
+            camera_distance: 4, // 270
+            camera_height: 4, // 100
+            camera_angle: 7,  // -3
+            camera_stiffness: 5, // 0.5
+            camera_swivel_speed: 3, // 2.5
+        }
+    }
+}
+
+fn value_at(values: &[f32], index: usize) -> f32 {
+    values.get(index).copied().unwrap_or(values[0])
+}
+
+impl Settings {
+    fn pad_mask(index: usize) -> u16 {
+        PAD_BUTTON_MASKS.get(index).copied().unwrap_or(0)
+    }
+
+    /// Air roll rows have "Unbound" first, then the pad buttons.
+    fn extra_pad_mask(index: usize) -> u16 {
+        if index == 0 {
+            0
+        } else {
+            Self::pad_mask(index - 1)
+        }
+    }
+
+    pub fn jump_mask(&self) -> u16 {
+        Self::pad_mask(self.jump_btn)
+    }
+
+    pub fn boost_mask(&self) -> u16 {
+        Self::pad_mask(self.boost_btn)
+    }
+
+    pub fn powerslide_mask(&self) -> u16 {
+        Self::pad_mask(self.powerslide_btn)
+    }
+
+    pub fn ball_cam_mask(&self) -> u16 {
+        Self::pad_mask(self.ball_cam_btn)
+    }
+
+    pub fn air_roll_l_mask(&self) -> u16 {
+        Self::extra_pad_mask(self.air_roll_l_btn)
+    }
+
+    pub fn air_roll_r_mask(&self) -> u16 {
+        Self::extra_pad_mask(self.air_roll_r_btn)
+    }
+
+    pub fn exit_mask(&self) -> u16 {
+        EXIT_BUTTON_MASKS.get(self.exit_btn).copied().unwrap_or(0)
+    }
+
+    pub fn rocket_league_keyboard(&self) -> bool {
+        self.keyboard_layout == 0
+    }
+
+    pub fn deadzone_value(&self) -> f32 {
+        value_at(&DEADZONE_VALUES, self.deadzone)
+    }
+
+    pub fn dodge_deadzone_value(&self) -> f32 {
+        value_at(&DODGE_DEADZONE_VALUES, self.dodge_deadzone)
+    }
+
+    pub fn steering_sensitivity_value(&self) -> f32 {
+        value_at(&SENSITIVITY_VALUES, self.steering_sensitivity)
+    }
+
+    pub fn aerial_sensitivity_value(&self) -> f32 {
+        value_at(&SENSITIVITY_VALUES, self.aerial_sensitivity)
+    }
+
+    pub fn ball_cam_on(&self) -> bool {
+        self.ball_cam == 0
+    }
+
+    pub fn camera_fov_value(&self) -> f32 {
+        value_at(&FOV_VALUES, self.camera_fov)
+    }
+
+    pub fn camera_distance_value(&self) -> f32 {
+        value_at(&CAMERA_DISTANCE_VALUES, self.camera_distance)
+    }
+
+    pub fn camera_height_value(&self) -> f32 {
+        value_at(&CAMERA_HEIGHT_VALUES, self.camera_height)
+    }
+
+    pub fn camera_angle_value(&self) -> f32 {
+        value_at(&CAMERA_ANGLE_VALUES, self.camera_angle)
+    }
+
+    pub fn camera_stiffness_value(&self) -> f32 {
+        value_at(&CAMERA_STIFFNESS_VALUES, self.camera_stiffness)
+    }
+
+    pub fn camera_swivel_speed_value(&self) -> f32 {
+        value_at(&CAMERA_SWIVEL_SPEED_VALUES, self.camera_swivel_speed)
     }
 }
 
@@ -283,6 +476,10 @@ pub struct Game {
     test_car: Option<CarChoice>,
     test_controls: Option<CarControls>,
     exit_requested: bool,
+    /// Ball cam (toggled with the Ball Cam bind; starts from the Ball Cam setting).
+    ball_cam: bool,
+    /// Camera swivel offset around the car (rad, + = right); springs back to 0 on release.
+    cam_swivel: f32,
 }
 
 impl Game {
@@ -329,6 +526,8 @@ impl Game {
             test_car,
             test_controls: None,
             exit_requested: false,
+            ball_cam: settings.ball_cam_on(),
+            cam_swivel: 0.0,
         }
     }
 
@@ -352,19 +551,46 @@ impl Game {
         self.car_kind
     }
 
-    /// Settings change (`set_setting` from the game): "car", "start_boost" ("100"/"33"), "camera".
+    /// Settings change (`set_setting` from the game); see [`crate::abi`]'s `SETTINGS` rows.
     pub fn set_setting(&mut self, key: &str, index: u32) {
+        let i = index as usize;
         match key {
             "car" => {
                 if self.test_car.is_none() {
-                    self.settings.car = (index as usize).min(CarChoice::ALL.len() - 1);
+                    self.settings.car = i.min(CarChoice::ALL.len() - 1);
                     self.car_kind = CarChoice::from_index(self.settings.car);
                 }
             }
-            "start_boost" => self.settings.start_boost = (index as usize).min(1),
-            "camera" => self.settings.camera = (index as usize).min(2),
+            "start_boost" => self.settings.start_boost = i.min(1),
+            "jump_btn" => self.settings.jump_btn = i.min(PAD_BUTTON_MASKS.len() - 1),
+            "boost_btn" => self.settings.boost_btn = i.min(PAD_BUTTON_MASKS.len() - 1),
+            "powerslide_btn" => self.settings.powerslide_btn = i.min(PAD_BUTTON_MASKS.len() - 1),
+            "ball_cam_btn" => self.settings.ball_cam_btn = i.min(PAD_BUTTON_MASKS.len() - 1),
+            "air_roll_l_btn" => self.settings.air_roll_l_btn = i.min(PAD_BUTTON_MASKS.len()),
+            "air_roll_r_btn" => self.settings.air_roll_r_btn = i.min(PAD_BUTTON_MASKS.len()),
+            "exit_btn" => self.settings.exit_btn = i.min(EXIT_BUTTON_MASKS.len() - 1),
+            "keyboard_layout" => self.settings.keyboard_layout = i.min(1),
+            "deadzone" => self.settings.deadzone = i.min(DEADZONE_VALUES.len() - 1),
+            "dodge_deadzone" => self.settings.dodge_deadzone = i.min(DODGE_DEADZONE_VALUES.len() - 1),
+            "steering_sensitivity" => self.settings.steering_sensitivity = i.min(SENSITIVITY_VALUES.len() - 1),
+            "aerial_sensitivity" => self.settings.aerial_sensitivity = i.min(SENSITIVITY_VALUES.len() - 1),
+            "ball_cam" => {
+                self.settings.ball_cam = i.min(1);
+                self.ball_cam = self.settings.ball_cam_on();
+            }
+            "camera_fov" => self.settings.camera_fov = i.min(FOV_VALUES.len() - 1),
+            "camera_distance" => self.settings.camera_distance = i.min(CAMERA_DISTANCE_VALUES.len() - 1),
+            "camera_height" => self.settings.camera_height = i.min(CAMERA_HEIGHT_VALUES.len() - 1),
+            "camera_angle" => self.settings.camera_angle = i.min(CAMERA_ANGLE_VALUES.len() - 1),
+            "camera_stiffness" => self.settings.camera_stiffness = i.min(CAMERA_STIFFNESS_VALUES.len() - 1),
+            "camera_swivel_speed" => self.settings.camera_swivel_speed = i.min(CAMERA_SWIVEL_SPEED_VALUES.len() - 1),
             _ => {}
         }
+    }
+
+    /// The current settings (as indices); tests and diagnostics use this.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
     }
 
     /// Boost given to the car when entering or spawning it.
@@ -372,16 +598,6 @@ impl Game {
         match self.settings.start_boost {
             0 => 100.0,
             _ => BOOST_SPAWN_AMOUNT,
-        }
-    }
-
-    /// Camera profile: (back uu, height uu, look-at height uu, vertical FOV degrees).
-    /// (The car is 1.18 m long like the real one, so the chase camera sits closer than a GTA-style one.)
-    fn camera_profile(&self) -> (f32, f32, f32, f32) {
-        match self.settings.camera {
-            0 => (340.0, 140.0, 65.0, 82.0),
-            2 => (580.0, 230.0, 95.0, 76.0),
-            _ => (440.0, 175.0, 75.0, 80.0),
         }
     }
 
@@ -442,21 +658,25 @@ impl Game {
                 self.test.exited = true;
                 self.exit_car(host, out, true);
             } else {
+                if self.ball_cam_pressed(frame) {
+                    self.ball_cam = !self.ball_cam;
+                    self.say(host, format!("ball cam {}", if self.ball_cam { "on" } else { "off" }));
+                }
                 if self.reset_ball_pressed(frame) {
                     self.spawn_ball(host, frame);
                 }
                 if self.recover_pressed(frame) {
                     self.recover_car(host, "manual recover");
                 }
-                let controls = match self.test_controls.take() {
-                    Some(c) => c,
-                    None => self.read_controls(frame),
-                };
-                self.step_car_mode(host, frame, &controls);
+                // Controls are read per tick (ground steering vs air pitch/yaw) unless a hidden
+                // test script supplies CarControls directly.
+                let controls = self.test_controls.take();
+                self.step_car_mode(host, frame, controls);
             }
         }
 
         if self.mode == Mode::Car {
+            self.update_cam_swivel(frame);
             self.fill_car_output(host, frame, out);
         }
         // Meshes the host draws (when the game has the appended draw hook; older games ignore them).
@@ -514,6 +734,8 @@ impl Game {
         self.test = TestState { kind: self.test.kind, next_report: self.clock + 0.5, ..Default::default() };
         self.test_controls = None;
         self.exit_requested = false;
+        self.ball_cam = self.settings.ball_cam_on();
+        self.cam_swivel = 0.0;
         if had_car || scene != u32::MAX {
             self.say(host, format!("scene {scene}: car and ball cleared"));
         }
@@ -535,8 +757,17 @@ impl Game {
         self.btn_pressed(frame, PAD_Y) || self.key_pressed(frame, VK_F) || self.key_pressed(frame, VK_RETURN)
     }
 
+    /// Exit the car: the Exit Car pad bind (Back / View by default) or F / Enter on the keyboard.
     fn exit_pressed(&self, frame: &FrameInput) -> bool {
-        self.enter_pressed(frame)
+        self.btn_pressed(frame, self.settings.exit_mask())
+            || self.key_pressed(frame, VK_F)
+            || self.key_pressed(frame, VK_RETURN)
+    }
+
+    /// Toggle ball cam: the Ball Cam pad bind (Y by default) or Space (RL keyboard) / B (Classic).
+    fn ball_cam_pressed(&self, frame: &FrameInput) -> bool {
+        let key = if self.settings.rocket_league_keyboard() { VK_SPACE } else { VK_B };
+        self.btn_pressed(frame, self.settings.ball_cam_mask()) || self.key_pressed(frame, key)
     }
 
     fn reset_ball_pressed(&self, frame: &FrameInput) -> bool {
@@ -557,86 +788,141 @@ impl Game {
         }
     }
 
-    /// Map pad + keyboard to the core's [`CarControls`] while driving.
-    fn read_controls(&self, frame: &FrameInput) -> CarControls {
+    /// Map pad + keyboard to the core's [`CarControls`] for one tick while driving.
+    ///
+    /// Pad (Rocket League defaults, rebindable on the mod page): left stick steers on the ground
+    /// and yaws/pitches in the air (stick up = nose down), RT/LT throttle/reverse, A jump, B boost,
+    /// X powerslide and free air roll, Y ball cam, right stick camera swivel, optional air roll
+    /// left/right buttons. Keyboard: `keyboard_layout` Rocket League defaults (W/S/A/D, LMB boost,
+    /// RMB jump, LShift powerslide, Q/E air roll, Space ball cam) or the plugin's Classic layout.
+    fn read_controls(&self, frame: &FrameInput, grounded: bool) -> CarControls {
         let pad = frame.pad_connected;
-        let mut c = CarControls::default();
+        let buttons = if pad { frame.buttons } else { 0 };
+        let dz = self.settings.deadzone_value();
+        let stick_x = if pad { Self::stick(frame.lx, dz) } else { 0.0 };
+        let stick_y = if pad { Self::stick(frame.ly, dz) } else { 0.0 };
+        let rl_keys = self.settings.rocket_league_keyboard();
 
-        // Steer: A/D or left stick X.
-        c.steer = if frame.key(VK_A) {
-            -1.0
-        } else if frame.key(VK_D) {
-            1.0
-        } else if pad {
-            Self::stick(frame.lx, 0.15)
-        } else {
-            0.0
-        };
-
-        // Throttle / reverse: W/S, triggers, or left stick Y (up = forward).
-        let mut throttle = 0.0;
+        // Throttle / reverse: triggers, or W/S (in the air W/S also pitch, like Rocket League).
+        let mut throttle = frame.right_trigger as f32 / 255.0 - frame.left_trigger as f32 / 255.0;
         if frame.key(VK_W) {
             throttle += 1.0;
         }
         if frame.key(VK_S) {
             throttle -= 1.0;
         }
-        if pad {
-            throttle += frame.right_trigger as f32 / 255.0;
-            throttle -= frame.left_trigger as f32 / 255.0;
-            throttle += Self::stick(frame.ly, 0.12);
-        }
-        c.throttle = throttle.clamp(-1.0, 1.0);
 
-        // Jump: A / Space.
-        c.jump = frame.key(VK_SPACE) || (pad && (frame.buttons & PAD_A) != 0);
-        // Boost: Shift / X / RB.
-        c.boost = frame.key(VK_SHIFT) || (pad && (frame.buttons & (PAD_X | PAD_RB)) != 0);
-        // Handbrake / powerslide: C / Ctrl / B.
-        c.handbrake = frame.key(VK_C) || frame.key(VK_CONTROL) || (pad && (frame.buttons & PAD_B) != 0);
+        let mut c = CarControls {
+            throttle: throttle.clamp(-1.0, 1.0),
+            ..Default::default()
+        };
 
-        // Air control: keyboard arrows (pitch up/down, yaw right/left) and Q/E (roll left/right).
-        // (Enter/exit is F / Y, so E stays free for roll right.)
-        c.pitch = if frame.key(VK_UP) {
-            1.0
-        } else if frame.key(VK_DOWN) {
+        // A/D steer; A/D are also left/right yaw in the RL keyboard layout.
+        let key_steer = if frame.key(VK_A) {
             -1.0
+        } else if frame.key(VK_D) {
+            1.0
         } else {
             0.0
         };
-        c.yaw = if frame.key(VK_RIGHT) {
-            1.0
-        } else if frame.key(VK_LEFT) {
-            -1.0
+        let raw_x = if key_steer != 0.0 { key_steer } else { stick_x };
+
+        if grounded {
+            // Ground: left stick X steers; Steering Sensitivity multiplies the stick input
+            // (1.0 = stock, 2.0 = a half tilt steers like full tilt).
+            c.steer = if key_steer != 0.0 {
+                key_steer
+            } else if pad {
+                (stick_x * self.settings.steering_sensitivity_value()).clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
         } else {
-            0.0
-        };
-        c.roll = if frame.key(VK_Q) {
-            1.0
-        } else if frame.key(VK_E) {
-            -1.0
-        } else {
-            0.0
-        };
-        if pad {
-            let rx = Self::stick(frame.rx, 0.15);
-            let ry = Self::stick(frame.ry, 0.15);
-            if ry != 0.0 {
-                c.pitch = ry;
+            // Air: left stick X yaws and pitches (stick up = nose down). `steer` carries the same X
+            // so powerslide + steer gives Rocket League's default free air roll.
+            c.steer = raw_x;
+            c.yaw = if rl_keys {
+                raw_x
+            } else if pad {
+                stick_x
+            } else {
+                0.0
+            };
+            c.pitch = if pad { -stick_y } else { 0.0 };
+            if rl_keys {
+                if frame.key(VK_W) {
+                    c.pitch -= 1.0;
+                }
+                if frame.key(VK_S) {
+                    c.pitch += 1.0;
+                }
+            } else {
+                // Classic (plugin) keyboard: arrows pitch up/down and yaw right/left.
+                if frame.key(VK_UP) {
+                    c.pitch += 1.0;
+                }
+                if frame.key(VK_DOWN) {
+                    c.pitch -= 1.0;
+                }
+                if frame.key(VK_RIGHT) {
+                    c.yaw += 1.0;
+                }
+                if frame.key(VK_LEFT) {
+                    c.yaw -= 1.0;
+                }
             }
-            if rx != 0.0 {
-                c.yaw = rx;
-            }
-            // D-pad left / right roll the car in the air (keyboard Q / E).
-            if (frame.buttons & PAD_DPAD_LEFT) != 0 {
-                c.roll += 1.0;
-            }
-            if (frame.buttons & PAD_DPAD_RIGHT) != 0 {
-                c.roll -= 1.0;
-            }
-            let _ = PAD_LB;
+            c.yaw = c.yaw.clamp(-1.0, 1.0);
+            c.pitch = c.pitch.clamp(-1.0, 1.0);
         }
+
+        // Jump / boost / powerslide: pad binds (A / B / X by default) or the keyboard layout.
+        c.jump = (if rl_keys { frame.key(VK_RBUTTON) } else { frame.key(VK_SPACE) })
+            || (buttons & self.settings.jump_mask()) != 0;
+        c.boost = (if rl_keys { frame.key(VK_LBUTTON) } else { frame.key(VK_SHIFT) })
+            || (buttons & self.settings.boost_mask()) != 0;
+        c.handbrake = (if rl_keys { frame.key(VK_SHIFT) } else { frame.key(VK_C) || frame.key(VK_CONTROL) })
+            || (buttons & self.settings.powerslide_mask()) != 0;
+
+        // Dedicated air roll: Q (left) / E (right) and the pad's Air Roll Left/Right binds.
+        let mut roll = 0.0f32;
+        if frame.key(VK_Q) {
+            roll += 1.0;
+        }
+        if frame.key(VK_E) {
+            roll -= 1.0;
+        }
+        if (buttons & self.settings.air_roll_l_mask()) != 0 {
+            roll += 1.0;
+        }
+        if (buttons & self.settings.air_roll_r_mask()) != 0 {
+            roll -= 1.0;
+        }
+        c.roll = roll.clamp(-1.0, 1.0);
         c
+    }
+
+    /// Right-stick camera swivel: turns the view around the car at Swivel Speed * 60 deg/s and
+    /// springs back behind the car when the stick is released.
+    fn update_cam_swivel(&mut self, frame: &FrameInput) {
+        if frame.held {
+            return;
+        }
+        let dt = frame.seconds.clamp(0.0, 0.1) as f32;
+        let rx = if frame.pad_connected { Self::stick(frame.rx, self.settings.deadzone_value()) } else { 0.0 };
+        if rx != 0.0 {
+            let rate = (self.settings.camera_swivel_speed_value() * 60.0).to_radians();
+            self.cam_swivel += rx * rate * dt;
+            if self.cam_swivel > std::f32::consts::PI {
+                self.cam_swivel -= std::f32::consts::TAU;
+            } else if self.cam_swivel < -std::f32::consts::PI {
+                self.cam_swivel += std::f32::consts::TAU;
+            }
+        } else {
+            self.cam_swivel *= (-6.0 * dt).exp();
+            if self.cam_swivel.abs() < 1e-4 {
+                self.cam_swivel = 0.0;
+            }
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -775,6 +1061,8 @@ impl Game {
         self.last_place = pos;
         self.last_place_time = self.clock;
         self.test_controls = None;
+        self.ball_cam = self.settings.ball_cam_on();
+        self.cam_swivel = 0.0;
         let g = Units::STOCK.pos_to_engine_yup(pos);
         self.say(
             host,
@@ -818,6 +1106,7 @@ impl Game {
         self.mode = Mode::Skater;
         self.accumulator = 0.0;
         self.test_controls = None;
+        self.cam_swivel = 0.0;
         // Park the car where it was left (no unattended rolling / frozen airborne drift).
         if let Some(car) = self.car.as_mut() {
             car.vel = Vec3::ZERO;
@@ -955,7 +1244,7 @@ impl Game {
     // Car mode simulation
     // ---------------------------------------------------------------------------------------------
 
-    fn step_car_mode(&mut self, host: &dyn Host, frame: &FrameInput, controls: &CarControls) {
+    fn step_car_mode(&mut self, host: &dyn Host, frame: &FrameInput, controls: Option<CarControls>) {
         let dt = self.cfg.tick_dt();
         let seconds = frame.seconds.clamp(0.0, 0.5);
         self.accumulator += seconds;
@@ -966,17 +1255,37 @@ impl Game {
             self.accumulator -= dt as f64;
             ticks += 1;
             self.tick += 1;
-            self.simulate_tick(&adapter, controls, dt, &hitbox);
+            let c = match controls {
+                Some(c) => c,
+                None => {
+                    let grounded = self.car.as_ref().map_or(true, |c| c.is_on_ground);
+                    self.read_controls(frame, grounded)
+                }
+            };
+            self.simulate_tick(&adapter, &c, dt, &hitbox);
         }
         if self.accumulator >= dt as f64 {
             self.accumulator %= dt as f64; // far behind (hitch): drop the excess
         }
     }
 
+    /// Core config for one tick with the mod's Rocket League feel settings applied: Dodge
+    /// Deadzone (`cfg.air.dodge_deadzone`) and Aerial Sensitivity (scales the air-control torque).
+    fn tick_config(&self) -> MechanicsConfig {
+        let mut cfg = self.cfg.clone();
+        cfg.air.dodge_deadzone = self.settings.dodge_deadzone_value();
+        let aerial = self.settings.aerial_sensitivity_value();
+        for axis in cfg.air.air_control_torque.iter_mut() {
+            *axis *= aerial;
+        }
+        cfg
+    }
+
     fn simulate_tick(&mut self, adapter: &WorldAdapter, controls: &CarControls, dt: f32, hitbox: &CarHitbox) {
         let Some(mut car) = self.car.take() else { return };
         let start_pos = car.pos;
         let start_rot = car.rot;
+        let tick_cfg = self.tick_config();
 
         // Rocket League's default free air roll: powerslide + steer while airborne rolls the car.
         let mut tick_controls = *controls;
@@ -985,17 +1294,17 @@ impl Game {
         }
 
         // --- car ---
-        step_car_with(&mut car, &tick_controls, &self.cfg, adapter, dt);
+        step_car_with(&mut car, &tick_controls, &tick_cfg, adapter, dt);
 
         // --- car vs world walls / obstacles (hitbox corner sweeps) ---
         self.resolve_car_hull(adapter, &mut car, start_pos, start_rot, hitbox);
 
         // --- ball ---
         if let Some(mut ball) = self.ball.take() {
-            step_ball_with(&mut ball, &self.cfg, adapter, dt);
+            step_ball_with(&mut ball, &tick_cfg, adapter, dt);
             // --- ball vs car hitbox (with RocketSim's extra hit impulse) ---
             let tick = self.tick;
-            let hit = collide_car_ball(&mut car, &mut ball, hitbox, &self.cfg, &mut self.hit_tracker, tick);
+            let hit = collide_car_ball(&mut car, &mut ball, hitbox, &tick_cfg, &mut self.hit_tracker, tick);
             if let Some(h) = hit {
                 if let Some(extra) = h.extra_hit_vel {
                     if extra.length() > 50.0 {
@@ -1085,20 +1394,54 @@ impl Game {
         let pos = self.prev_car.0.lerp(self.cur_car.0, alpha);
         let rot = self.prev_car.1.slerp(self.cur_car.1, alpha);
 
-        let (back, height, look, fov) = self.camera_profile();
+        // --- Rocket League camera: car cam or ball cam, with the Camera settings applied ---
         let mut horiz = rot * Vec3::X;
         horiz.z = 0.0;
         let horiz = if horiz.length_squared() > 1e-4 { horiz.normalize() } else { Vec3::X };
-        let eye_core = pos + Vec3::Z * height - horiz * back;
-        let target_core = pos + Vec3::Z * look + horiz * 150.0;
+
+        // Ball cam (when toggled on and a ball exists): trail the car on the line to the ball and
+        // look at the ball. Car cam: trail the car's heading.
+        let ball_target = if self.ball_cam { self.ball.as_ref().map(|b| b.pos) } else { None };
+        let (mut dir, aim_at) = match ball_target {
+            Some(ball_pos) => {
+                let mut to_ball = ball_pos - pos;
+                to_ball.z = 0.0;
+                let d = if to_ball.length_squared() > 1e-4 { to_ball.normalize() } else { horiz };
+                (d, Some(ball_pos))
+            }
+            None => (horiz, None),
+        };
+        // Right-stick swivel turns the camera around the car (+ = look right).
+        if self.cam_swivel != 0.0 {
+            dir = Quat::from_rotation_z(self.cam_swivel) * dir;
+        }
+        // Stiffness: lower values let the camera trail further back at speed.
+        let speed_frac = (car.vel.length() / self.cfg.car_max_speed).clamp(0.0, 1.0);
+        let stiffness = self.settings.camera_stiffness_value().clamp(0.0, 1.0);
+        let distance = self.settings.camera_distance_value() + (1.0 - stiffness) * 120.0 * speed_frac;
+        let height = self.settings.camera_height_value();
+        let eye_core = pos + Vec3::Z * height - dir * distance;
+        let fwd_core = match aim_at {
+            Some(ball_pos) => (ball_pos - eye_core).normalize_or_zero(),
+            None => {
+                // Camera Angle: negative values tilt the view down (-3 = 3 degrees below level).
+                let down = (-self.settings.camera_angle_value()).max(0.0).to_radians();
+                dir * down.cos() - Vec3::Z * down.sin()
+            }
+        };
+        let fwd_core = if fwd_core.length_squared() > 1e-6 { fwd_core.normalize() } else { horiz };
+        // Rocket League FOV is horizontal; the host takes the vertical FOV for the view's aspect.
+        let aspect = if frame.aspect.is_finite() && frame.aspect > 0.1 { frame.aspect } else { 16.0 / 9.0 };
+        let hfov_half = self.settings.camera_fov_value().to_radians() * 0.5;
+        let vfov = 2.0 * (hfov_half.tan() / aspect).atan();
+
         let eye_g = units.pos_to_engine_yup(eye_core);
-        let target_g = units.pos_to_engine_yup(target_core);
-        let fwd_g = (Vec3::from_array(target_g) - Vec3::from_array(eye_g)).normalize_or_zero();
+        let fwd_g = units.dir_to_engine_yup(fwd_core);
 
         out.possess = true;
         out.eye = eye_g;
-        out.forward = fwd_g.to_array();
-        out.fov_y_degrees = fov;
+        out.forward = fwd_g;
+        out.fov_y_degrees = vfov.to_degrees();
         out.focus = units.pos_to_engine_yup(pos);
         out.capture_mouse = false;
         out.crosshair = false;
