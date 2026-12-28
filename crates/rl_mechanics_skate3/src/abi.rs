@@ -210,28 +210,32 @@ macro_rules! setting {
 }
 
 /// The mod's page rows (`Game Settings > Mods > Rocket League Mechanics`). Values and defaults
-/// mirror the Rocket League defaults and the option tables in [`crate::game`] (A=0, B=1, X=2,
-/// Y=3, LB=4, RB=5, LS=6, RS=7, D-pad Up/Down/Left/Right = 8..11; air roll rows put Unbound at 0).
+/// mirror the Rocket League defaults and the option tables in [`crate::game`]. Option indices are
+/// button positions (0 = Cross/A, 1 = Circle/B, 2 = Square/X, 3 = Triangle/Y, 4 = L1/LB, 5 = R1/RB,
+/// 6 = L3/LS, 7 = R3/RS, 8..11 = D-pad Up/Down/Left/Right; air roll rows put Unbound at 0). The pad
+/// labels show the PlayStation name first with the Xbox name in brackets: a controller reports the
+/// same XInput button bits for the same physical position, so the defaults are Rocket League's
+/// PlayStation and Xbox bindings alike.
 static SETTINGS: SyncSettings = SyncSettings([
     setting!("car", "Car", "Octane\nDominus", 0),
     setting!("start_boost", "Start Boost", "100\n33", 0),
-    setting!("jump_btn", "Jump (Pad)", "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 0),
-    setting!("boost_btn", "Boost (Pad)", "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 1),
-    setting!("powerslide_btn", "Powerslide (Pad)", "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 2),
-    setting!("ball_cam_btn", "Ball Cam (Pad)", "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 3),
+    setting!("jump_btn", "Jump (Pad)", "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 0),
+    setting!("boost_btn", "Boost (Pad)", "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 1),
+    setting!("powerslide_btn", "Powerslide (Pad)", "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 2),
+    setting!("ball_cam_btn", "Ball Cam (Pad)", "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 3),
     setting!(
         "air_roll_l_btn",
         "Air Roll Left (Pad)",
-        "Unbound\nA\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right",
+        "Unbound\nCross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right",
         0
     ),
     setting!(
         "air_roll_r_btn",
         "Air Roll Right (Pad)",
-        "Unbound\nA\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right",
+        "Unbound\nCross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right",
         0
     ),
-    setting!("exit_btn", "Exit Car (Pad)", "Back\nLS\nRS\nD-pad Down", 0),
+    setting!("exit_btn", "Exit Car (Pad)", "Share (Back)\nL3 (LS)\nR3 (RS)\nD-pad Down", 0),
     setting!("keyboard_layout", "Keyboard", "Rocket League\nClassic (plugin)", 0),
     setting!(
         "deadzone",
@@ -630,8 +634,8 @@ mod tests {
                 "camera_swivel_speed",
             ]
         );
-        let pad = "A\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right";
-        let extra = "Unbound\nA\nB\nX\nY\nLB\nRB\nLS\nRS\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right";
+        let pad = "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right";
+        let extra = "Unbound\nCross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right";
         let sens = "1.0\n1.1\n1.2\n1.3\n1.4\n1.5\n1.6\n1.7\n1.8\n1.9\n2.0\n2.5\n3.0\n4.0\n5.0\n6.0\n7.0\n8.0\n9.0\n10.0";
         let values: Vec<String> = settings.iter().map(|s| unsafe { CStr::from_ptr(s.values) }.to_string_lossy().into_owned()).collect();
         assert_eq!(
@@ -645,7 +649,7 @@ mod tests {
                 pad,
                 extra,
                 extra,
-                "Back\nLS\nRS\nD-pad Down",
+                "Share (Back)\nL3 (LS)\nR3 (RS)\nD-pad Down",
                 "Rocket League\nClassic (plugin)",
                 "0.00\n0.05\n0.10\n0.15\n0.20\n0.25\n0.30\n0.35\n0.40\n0.45\n0.50\n0.55\n0.60\n0.65\n0.70\n0.75",
                 "0.10\n0.15\n0.20\n0.25\n0.30\n0.35\n0.40\n0.45\n0.50\n0.55\n0.60\n0.65\n0.70\n0.75\n0.80\n0.85\n0.90\n0.95\n1.00",

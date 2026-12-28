@@ -53,30 +53,33 @@ rules as every plugin.
 | `F5` / D-pad Up | spawn (or move) the car 3.6 m ahead on the ground |
 | `F6` / D-pad Down | spawn / reset the ball 2.6 m ahead |
 | `F7` / D-pad Left/Right | switch car model Octane ↔ Dominus |
-| `F` / `Enter` / pad `Y` | enter the car when within 2.5 m of its hitbox (instant) |
+| `F` / `Enter` / pad `Triangle`/Y | enter the car when within 2.5 m of its hitbox (instant) |
 
 **In the car** (Rocket League camera + HUD; defaults shown are the Rocket League layout;
 `Classic (plugin)` keeps the old `Space` jump / `Shift` boost / `C` powerslide / `B` ball cam):
+pad buttons are the same positions on every controller (PlayStation names first, Xbox in brackets:
+`Cross/A`, `Circle/B`, `Square/X`, `Triangle/Y`, `L1/LB`, `R1/RB`, `L3/LS`, `R3/RS`, `Share/Back`),
+so the defaults are Rocket League's PlayStation and Xbox defaults alike.
 
 | Input (default) | Action |
 |---|---|
 | `W`/`S`, RT/LT | throttle / reverse |
 | `A`/`D`, left stick X | steer on the ground; yaw left/right in the air |
 | left stick Y (air) / `W`/`S` (air) | pitch (up = nose down) |
-| `RMB` / pad `A` (`Space` in Classic) | jump (hold for height; in air = double jump / dodge) |
-| `LMB` / pad `B` (`Shift` in Classic) | boost |
-| `Left Shift` / pad `X` (`C`/`Ctrl` in Classic) | powerslide on the ground; free air roll with steer in the air |
+| `RMB` / pad `Cross`/A (`Space` in Classic) | jump (hold for height; in air = double jump / dodge) |
+| `LMB` / pad `Circle`/B (`Shift` in Classic) | boost |
+| `Left Shift` / pad `Square`/X (`C`/`Ctrl` in Classic) | powerslide on the ground; free air roll with steer in the air |
 | `Q` / `E` / pad air-roll binds | air roll left / right |
 | right stick X | camera swivel around the car (springs back when released) |
-| `Space` / pad `Y` (`B` in Classic) | toggle ball cam |
+| `Space` / pad `Triangle`/Y (`B` in Classic) | toggle ball cam |
 | `F6` / D-pad Down | reset the ball 2.6 m ahead of the car |
 | `F8` / D-pad Up | recover: drop the car upright on the ground below |
-| `F` / `Enter` / pad `Back` (View) | leave the car; skater is put on foot beside it; the car parks |
+| `F` / `Enter` / pad `Share`/Back (View) | leave the car; skater is put on foot beside it; the car parks |
 
 **Mod page settings** (Game Settings > Mods > Rocket League Mechanics, 21 rows; Rocket League
 defaults in **bold**): Car (**Octane**/Dominus); Start Boost (**100**/33); Jump/Boost/Powerslide/Ball
-Cam (Pad) (**A**/**B**/**X**/**Y**); Air Roll Left/Right (Pad) (**Unbound**); Exit Car (Pad)
-(**Back**); Keyboard (**Rocket League**/Classic (plugin)); Controller Deadzone (**0.20**);
+Cam (Pad) (**Cross/A**, **Circle/B**, **Square/X**, **Triangle/Y**); Air Roll Left/Right (Pad)
+(**Unbound**); Exit Car (Pad) (**Share/Back**); Keyboard (**Rocket League**/Classic (plugin)); Controller Deadzone (**0.20**);
 Dodge Deadzone (**0.80**); Steering/Aerial Sensitivity (**1.0**); Ball Cam (**On**/Off); Camera FOV
 (**90**), Distance (**270** uu), Height (**100** uu), Angle (**-3** deg), Stiffness (**0.5**),
 Swivel Speed (**2.5**).

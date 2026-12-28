@@ -163,7 +163,8 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
   --menu-open 0 --mod rocket-league=on --plugins-dir dist`:
   * plugin loads and lists as `PLUGIN "Rocket League Mechanics" 0.1.0 (rocket-league) â€¦, 21 settings`;
   * the host calls `set_setting` for all 21 rows with the Rocket League defaults (car Octane, start
-    boost 100, pad A/B/X/Y, air roll unbound, exit Back, keyboard Rocket League, deadzone 0.20,
+    boost 100, pad Cross/A, Circle/B, Square/X, Triangle/Y, air roll unbound, exit Share/Back,
+    keyboard Rocket League, deadzone 0.20,
     dodge deadzone 0.80, sensitivities 1.0, ball cam On, FOV 90, distance 270, height 100, angle -3,
     stiffness 0.5, swivel 2.5);
   * `SKATE3_PLUGIN_TEST=spawn`: spawned Octane at `(305.34, 74.00, -437.62) m, yaw 158 deg`,

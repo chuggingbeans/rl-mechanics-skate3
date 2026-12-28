@@ -10,34 +10,39 @@ On foot (plugin watching, Skate 3 plays normally):
   F5 / D-pad Up            spawn (or move) the car 3.6 m ahead of you, on the ground
   F6 / D-pad Down          spawn / reset the ball 2.6 m ahead of you
   F7 / D-pad Left/Right    switch the car model: Octane <-> Dominus
-  F / Enter / pad Y        enter the car when you are within 2.5 m of its hitbox (instant)
+  F / Enter / pad Triangle (Y)   enter the car when you are within 2.5 m of its hitbox (instant)
 
 In the car (the plugin owns the camera and HUD; defaults are the Rocket League layout):
+Pad buttons are the same positions on every controller: PlayStation names first, Xbox in brackets
+(Cross/A, Circle/B, Square/X, Triangle/Y, L1/LB, R1/RB, L3/LS, R3/RS, Share/Back); the defaults
+are Rocket League's defaults for both.
   W / S, RT / LT                     throttle / reverse
   A / D, left stick X                steer on the ground; yaw left/right in the air
   left stick Y (air) / W / S (air)   pitch (up = nose down)
-  RMB / pad A (Space in Classic)     jump (hold for height; in the air = double jump / dodge)
-  LMB / pad B (Shift in Classic)     boost
-  Left Shift / pad X (C/Ctrl in Classic) powerslide on the ground; free air roll with steer in the air
+  RMB / Cross (A) (Space in Classic) jump (hold for height; in the air = double jump / dodge)
+  LMB / Circle (B) (Shift Classic)   boost
+  Left Shift / Square (X) (C/Ctrl Classic) powerslide on the ground; free air roll with steer in the air
   Q / E / pad air-roll binds         air roll left / right
   right stick X                      camera swivel around the car (springs back when released)
-  Space / pad Y (B in Classic)       toggle ball cam
+  Space / Triangle (Y) (B Classic)   toggle ball cam
   F6 / D-pad Down                    reset the ball 2.6 m ahead of the car
   F8 / D-pad Up                      recover: drop the car upright on the ground below it
-  F / Enter / pad Back (View)        leave the car; the skater is put on foot beside it
+  F / Enter / Share (Back)           leave the car; the skater is put on foot beside it
 
 MOD SETTINGS (Game Settings > Mods > Rocket League Mechanics)
 -------------------------------------------------------------
-21 rows, saved under their key; Rocket League defaults in brackets:
+21 rows, saved under their key; Rocket League defaults in brackets. Pad option names show the
+PlayStation button first and the Xbox name in brackets (the same button positions):
   Car                    Octane [default] / Dominus
   Start Boost            100 [default] / 33
-  Jump (Pad)             A [default] / B / X / Y / LB / RB / LS / RS / D-pad (4 dirs)
-  Boost (Pad)            B [default] / A / X / Y / LB / RB / LS / RS / D-pad (4 dirs)
-  Powerslide (Pad)       X [default] / A / B / Y / LB / RB / LS / RS / D-pad (4 dirs)  (also free air roll)
-  Ball Cam (Pad)         Y [default] / A / B / X / LB / RB / LS / RS / D-pad (4 dirs)
-  Air Roll Left (Pad)    Unbound [default] / A / B / X / Y / LB / RB / LS / RS / D-pad (4 dirs)
-  Air Roll Right (Pad)   Unbound [default] / A / B / X / Y / LB / RB / LS / RS / D-pad (4 dirs)
-  Exit Car (Pad)         Back [default] / LS / RS / D-pad Down
+  Jump (Pad)             Cross (A) [default] / Circle (B) / Square (X) / Triangle (Y) / L1..R3 / D-pad
+  Boost (Pad)            Circle (B) [default] / Cross (A) / Square (X) / Triangle (Y) / L1..R3 / D-pad
+  Powerslide (Pad)       Square (X) [default] / Cross (A) / Circle (B) / Triangle (Y) / L1..R3 / D-pad
+                         (also free air roll)
+  Ball Cam (Pad)         Triangle (Y) [default] / Cross (A) / Circle (B) / Square (X) / L1..R3 / D-pad
+  Air Roll Left (Pad)    Unbound [default] / Cross (A) / Circle (B) / Square (X) / Triangle (Y) / L1..R3 / D-pad
+  Air Roll Right (Pad)   Unbound [default] / Cross (A) / Circle (B) / Square (X) / Triangle (Y) / L1..R3 / D-pad
+  Exit Car (Pad)         Share (Back) [default] / L3 (LS) / R3 (RS) / D-pad Down
   Keyboard               Rocket League [default] / Classic (plugin)
   Controller Deadzone    0.00..0.75 in 0.05 steps [default 0.20]
   Dodge Deadzone         0.10..1.00 in 0.05 steps [default 0.80]
