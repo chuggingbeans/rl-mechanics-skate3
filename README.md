@@ -148,6 +148,12 @@ cargo test -p rl_mechanics_skate3          # 5 unit + 19 integration tests = 24
 python crates/rl_mechanics_skate3/tools/build_pack.py            # release DLL + dist/RocketLeague.sce
 ```
 
+To build a smaller pack for sharing, add `--slim` (leaves the `.glb` sources and `models.json`
+out; the game only reads the `.s3mesh` files) and run `tools/optimize_s3mesh.py` on the converted
+`.s3mesh` files first (lossless PNG re-encode): about 9.2 MB instead of 20 MB. The plugin DLL is
+unsigned here; the CE launcher accepts an unsigned plugin pack only with `SCE_ALLOW_UNSIGNED_PLUGINS=1`
+(or the pack folder can be dropped into `gamedata\plugins\rocket-league` by hand).
+
 The framework dependency is pinned by git revision in the root `Cargo.toml`.
 
 ### Hidden-run test aid

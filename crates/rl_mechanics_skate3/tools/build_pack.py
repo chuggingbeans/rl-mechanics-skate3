@@ -3,7 +3,7 @@
 
 Usage:
     python crates/rl_mechanics_skate3/tools/build_pack.py [--no-build] [--install PLUGINS_DIR]
-                                                         [--assets-dir DIR] [--out DIR]
+                                                         [--assets-dir DIR] [--out DIR] [--slim]
 
 * Builds `rl_mechanics_skate3` in release mode with the static C runtime (the plugin must not
   need a VC++ redistributable). `--no-build` reuses target/release/rl_mechanics_skate3.dll.
@@ -14,6 +14,8 @@ Usage:
 * `--assets-dir DIR`: optional folder with converted model assets (octane/dominus/ball `.glb` and
   `.s3mesh`, `models.json`, `s3mesh.json`) copied into `mod/models/`. They are third-party assets
   and are never stored in this repository.
+* `--slim`: leave the `.glb` source models and `models.json` out of the pack (the game only reads
+  the `.s3mesh` meshes + embedded textures): ~9 MB instead of ~20 MB, easy to share.
 """
 import argparse
 import os
@@ -43,7 +45,7 @@ def build_release():
     )
 
 
-def stage_pack(dist: Path, assets_dir: Path | None) -> Path:
+def stage_pack(dist: Path, assets_dir: Path | None, slim: bool = False) -> Path:
     pack = dist / "RocketLeague"
     if pack.exists():
         shutil.rmtree(pack)
@@ -64,6 +66,8 @@ def stage_pack(dist: Path, assets_dir: Path | None) -> Path:
         models = pack / "mod" / "models"
         models.mkdir(parents=True, exist_ok=True)
         for name in ("octane.glb", "dominus.glb", "ball.glb", "models.json", "octane.s3mesh", "dominus.s3mesh", "ball.s3mesh", "s3mesh.json"):
+            if slim and (name.endswith(".glb") or name == "models.json"):
+                continue
             src = assets_dir / name
             if src.is_file():
                 shutil.copy2(src, models / name)
@@ -90,6 +94,7 @@ def main():
     ap.add_argument("--install", metavar="PLUGINS_DIR", help="copy the pack to <PLUGINS_DIR>/rocket-league")
     ap.add_argument("--assets-dir", metavar="DIR", help="copy converted models into mod/models/")
     ap.add_argument("--out", metavar="DIR", default=str(DEFAULT_DIST), help="output folder for .sce and staging")
+    ap.add_argument("--slim", action="store_true", help="leave the .glb source models and models.json out (smaller .sce)")
     args = ap.parse_args()
 
     out = Path(args.out).resolve()
@@ -98,7 +103,7 @@ def main():
     if not args.no_build:
         build_release()
     assets = Path(args.assets_dir).resolve() if args.assets_dir else None
-    pack = stage_pack(out, assets)
+    pack = stage_pack(out, assets, slim=args.slim)
     sce = zip_pack(out, pack)
     print(f"pack: {pack}")
     print(f"sce : {sce} ({sce.stat().st_size} bytes)")
