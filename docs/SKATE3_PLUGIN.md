@@ -314,3 +314,5 @@ the arena high above the Skate 3 map at `ARENA_ORIGIN_M = [0.0, 300.0, 0.0]` gam
   draw_mesh; assets from make_arena_meshes.py + glb_split_car.py; fork exe installed at
   D:\RocketLeagueFork (draw_mesh + sound_* + draw_rect/draw_text hooks).
 `ARENA_ORIGIN_M` must be added to all core->engine positions in arena mode (draws, camera, place).
+Hidden runs (non-empty `SKATE3_PLUGIN_TEST`) lock the world implied by their words (arena/map) so the
+host's default `set_setting("world", ...)` cannot flip a map run into arena mode.

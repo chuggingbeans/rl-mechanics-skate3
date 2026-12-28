@@ -120,26 +120,31 @@ def make_textures(out):
     cimg = Image.new("RGB", (64,64), (25,30,45))
     ceiling_png = write_png(cimg)
 
-    # boost big texture
-    bimg = Image.new("RGBA", (128,128), (0,0,0,0))
+    # boost big texture (bright, opaque, glowing orange/yellow)
+    bimg = Image.new("RGB", (256,256), (255,120,0))
     bd = ImageDraw.Draw(bimg)
-    cx=cy=64
-    for r in range(64,0,-1):
-        t = r/64.0
-        col = (255, int(180*t+40), int(40*t), int(220*t))
-        bd.ellipse([cx-r,cy-r,cx+r,cy+r], fill=col)
-    bd.ellipse([cx-18,cy-18,cx+18,cy+18], fill=(255,240,120,255))
+    cx=cy=128
+    # outer yellow ring
+    bd.ellipse([cx-120,cy-120,cx+120,cy+120], fill=(255,200,0))
+    bd.ellipse([cx-95,cy-95,cx+95,cy+95], fill=(255,130,0))
+    # inner bright core
+    bd.ellipse([cx-70,cy-70,cx+70,cy+70], fill=(255,180,0))
+    bd.ellipse([cx-40,cy-40,cx+40,cy+40], fill=(255,230,80))
+    # star emblem
+    for i in range(5):
+        a = (i*72-90)*3.14159/180.0
+        x = int(cx + 28*math.cos(a)); y = int(cy + 28*math.sin(a))
+        bd.ellipse([x-6,y-6,x+6,y+6], fill=(255,255,180))
     boost_big_png = write_png(bimg)
 
-    # boost small texture
-    simg = Image.new("RGBA", (64,64), (0,0,0,0))
+    # boost small texture (bright, opaque)
+    simg = Image.new("RGB", (128,128), (255,120,0))
     sd = ImageDraw.Draw(simg)
-    cx=cy=32
-    for r in range(32,0,-1):
-        t=r/32.0
-        col=(220,int(140*t+30),30,int(180*t))
-        sd.ellipse([cx-r,cy-r,cx+r,cy+r], fill=col)
-    sd.ellipse([cx-8,cy-8,cx+8,cy+8], fill=(255,200,80,255))
+    cx=cy=64
+    sd.ellipse([cx-58,cy-58,cx+58,cy+58], fill=(255,200,0))
+    sd.ellipse([cx-42,cy-42,cx+42,cy+42], fill=(255,130,0))
+    sd.ellipse([cx-24,cy-24,cx+24,cy+24], fill=(255,220,60))
+    sd.ellipse([cx-10,cy-10,cx+10,cy+10], fill=(255,255,180))
     boost_small_png = write_png(simg)
 
     # flame texture

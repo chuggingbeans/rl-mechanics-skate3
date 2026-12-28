@@ -549,6 +549,9 @@ pub struct Game {
     test: TestState,
     /// Hidden test aid override: `SKATE3_PLUGIN_TEST="<kind> dominus"` forces the car model.
     test_car: Option<CarChoice>,
+    /// When a hidden test string is given, the world it implies (arena/map) is locked and
+    /// later `set_setting("world", ...)` calls from the host are ignored.
+    world_locked_by_test: bool,
     test_controls: Option<CarControls>,
     exit_requested: bool,
     /// Ball cam (toggled with the Ball Cam bind; starts from the Ball Cam setting).
@@ -647,6 +650,7 @@ impl Game {
             prev_keys: [0; 256],
             test: TestState { kind, next_report: 0.5, ..Default::default() },
             test_car,
+            world_locked_by_test: !test.trim().is_empty(),
             test_controls: None,
             exit_requested: false,
             ball_cam: settings.ball_cam_on(),
@@ -750,8 +754,10 @@ impl Game {
             "camera_stiffness" => self.settings.camera_stiffness = i.min(CAMERA_STIFFNESS_VALUES.len() - 1),
             "camera_swivel_speed" => self.settings.camera_swivel_speed = i.min(CAMERA_SWIVEL_SPEED_VALUES.len() - 1),
             "world" => {
-                self.settings.world = i.min(1);
-                self.pending_scene_reset = true;
+                if !self.world_locked_by_test {
+                    self.settings.world = i.min(1);
+                    self.pending_scene_reset = true;
+                }
             }
             "game_mode" => self.settings.game_mode = i.min(1),
             "infinite_boost" => self.settings.infinite_boost = i.min(1),

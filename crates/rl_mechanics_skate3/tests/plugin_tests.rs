@@ -2550,3 +2550,27 @@ fn map_mode_unaffected() {
     let out = run(&mut game, &host, &base);
     assert!(out.hud.len() <= 63, "hud: {}", out.hud);
 }
+
+
+#[test]
+fn hidden_test_locks_world_against_set_setting() {
+    let mut g = Game::new("drive");
+    assert_eq!(g.settings().world, 1, "drive (no arena word) should be map mode");
+    g.set_setting("world", 0);
+    assert_eq!(g.settings().world, 1, "locked map must stay map");
+
+    let mut g = Game::new("arena drive");
+    assert_eq!(g.settings().world, 0, "arena drive should be arena mode");
+    g.set_setting("world", 1);
+    assert_eq!(g.settings().world, 0, "locked arena must stay arena");
+
+    let mut g = Game::new("map");
+    assert_eq!(g.settings().world, 1, "map word should be map mode");
+    g.set_setting("world", 0);
+    assert_eq!(g.settings().world, 1, "locked map must stay map");
+
+    let mut g = Game::new("");
+    assert_eq!(g.settings().world, 0, "empty test defaults to arena");
+    g.set_setting("world", 1);
+    assert_eq!(g.settings().world, 1, "unlocked must switch to map");
+}
