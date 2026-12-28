@@ -33,9 +33,16 @@ const FOLLOW_INTERVAL_S: f64 = 1.5;
 /// Maximum simulation ticks per rendered frame (hitches drop the excess).
 const MAX_TICKS_PER_FRAME: u32 = 16;
 /// Fall recovery: below the last ground by this much (uu, 120 m) or this long in the air below it.
-const FALL_HARD_DROP_UU: f32 = 12000.0;
-const FALL_AIR_LIMIT_S: f32 = 8.0;
-const FALL_SOFT_DROP_UU: f32 = 2000.0;
+const FALL_HARD_DROP_UU: f32 = 5000.0;
+const FALL_AIR_LIMIT_S: f32 = 5.0;
+const FALL_SOFT_DROP_UU: f32 = 1500.0;
+/// Falling this far below the last ground counts as leaving the map when a long probe finds no
+/// walkable surface anywhere below (the map has edges / the world floats over a void).
+const FALL_VOID_DROP_UU: f32 = 500.0;
+/// Airborne at least this long before the void probe runs (seconds).
+const FALL_VOID_MIN_AIR_S: f32 = 0.6;
+/// How far down the void probe looks for any walkable landing (uu, 500 m).
+const FALL_VOID_PROBE_DOWN_UU: f32 = 50000.0;
 
 // XInput button bits (`S3PluginFrame::buttons`).
 pub const PAD_DPAD_UP: u16 = 0x0001;
@@ -432,6 +439,9 @@ enum TestKind {
     /// Spawn car, enter, then drive through synthetic keyboard input (`scripted_frame`) so the
     /// real `read_controls` path is exercised: W 0.6-1.8 s, coast 1.8-3.8 s, W+D 3.8-5.0 s.
     Keys,
+    /// Longer scripted drive around the map (real `read_controls` path): W 0.6-3.2 s, W+D
+    /// 3.2-4.2 s, W 4.2-6.2 s, W+A 6.2-7.2 s, W 7.2-9.4 s, S (brake) 9.4-10.4 s, exit at 11.2 s.
+    Tour,
 }
 
 /// Test script helper for hidden runs (`SKATE3_PLUGIN_TEST="drive|ball|spawn"`).
@@ -501,6 +511,7 @@ impl Game {
             Some("ball") => Some(TestKind::Ball),
             Some("spawn") => Some(TestKind::Spawn),
             Some("keys") => Some(TestKind::Keys),
+            Some("tour") => Some(TestKind::Tour),
             _ => None,
         };
         let trace = kind.is_some() || test.split_whitespace().any(|w| w == "trace");
@@ -628,10 +639,11 @@ impl Game {
     /// Run one game frame.
     pub fn frame(&mut self, host: &dyn Host, raw_frame: &FrameInput, out: &mut Output) {
         *out = Output::default();
-        // Hidden-run `keys` script: synthesise keyboard input so the real `read_controls` path runs.
+        // Hidden-run `keys` / `tour` scripts: synthesise keyboard input so the real
+        // `read_controls` path runs.
         let scripted;
-        let frame = if raw_frame.hidden && self.test.kind == Some(TestKind::Keys) {
-            scripted = Self::scripted_frame(raw_frame, self.clock);
+        let frame = if raw_frame.hidden && matches!(self.test.kind, Some(TestKind::Keys) | Some(TestKind::Tour)) {
+            scripted = Self::scripted_frame(raw_frame, self.test.kind.unwrap(), self.clock);
             &scripted
         } else {
             raw_frame
@@ -712,16 +724,36 @@ impl Game {
         self.update_edges(frame);
     }
 
-    /// Hidden `keys` script input: W (throttle) 0.6-1.8 s, coast 1.8-3.8 s, W+D (turn) 3.8-5.0 s,
-    /// D only 5.0-5.8 s (release throttle while turning), then coast.
-    fn scripted_frame(base: &FrameInput, t: f64) -> FrameInput {
+    /// Hidden `keys` / `tour` script input (synthetic keyboard: the real `read_controls` path).
+    /// `keys`: W (throttle) 0.6-1.8 s, coast 1.8-3.8 s, W+D (turn) 3.8-5.0 s, D only 5.0-5.8 s
+    /// (release throttle while turning), then coast.
+    fn scripted_frame(base: &FrameInput, kind: TestKind, t: f64) -> FrameInput {
         let mut f = base.clone();
         f.keys = [0; 256];
-        if (0.6..1.8).contains(&t) || (3.8..5.0).contains(&t) {
-            f.keys[VK_W as usize] = 1;
-        }
-        if (3.8..5.0).contains(&t) || (5.0..5.8).contains(&t) {
-            f.keys[VK_D as usize] = 1;
+        match kind {
+            TestKind::Keys => {
+                if (0.6..1.8).contains(&t) || (3.8..5.0).contains(&t) {
+                    f.keys[VK_W as usize] = 1;
+                }
+                if (3.8..5.0).contains(&t) || (5.0..5.8).contains(&t) {
+                    f.keys[VK_D as usize] = 1;
+                }
+            }
+            TestKind::Tour => {
+                if (0.6..3.2).contains(&t) || (3.2..6.2).contains(&t) || (6.2..9.4).contains(&t) {
+                    f.keys[VK_W as usize] = 1;
+                }
+                if (3.2..4.2).contains(&t) {
+                    f.keys[VK_D as usize] = 1;
+                }
+                if (6.2..7.2).contains(&t) {
+                    f.keys[VK_A as usize] = 1;
+                }
+                if (9.4..10.4).contains(&t) {
+                    f.keys[VK_S as usize] = 1;
+                }
+            }
+            _ => {}
         }
         f
     }
@@ -739,7 +771,7 @@ impl Game {
         self.say(
             host,
             format!(
-                "trace t {:.2} pos=({:.2},{:.2},{:.2})m v=({:.0},{:.0},{:.0}) spd={:.0} ground={} thr={:.2} steer={:.2} yaw={:.2} pitch={:.2} roll={:.2} hb={} jump={} boost={} hbval={:.2} {}",
+                "trace t {:.2} pos=({:.2},{:.2},{:.2})m v=({:.0},{:.0},{:.0}) spd={:.0} ground={} tilt={:.2} thr={:.2} steer={:.2} yaw={:.2} pitch={:.2} roll={:.2} hb={} jump={} boost={} hbval={:.2} {}",
                 self.clock,
                 nz(g[0]),
                 nz(g[1]),
@@ -749,6 +781,7 @@ impl Game {
                 car.vel.z,
                 car.vel.length(),
                 car.is_on_ground as u8,
+                car.up().z,
                 c.throttle,
                 c.steer,
                 c.yaw,
@@ -1386,10 +1419,11 @@ impl Game {
         }
 
         // --- car ---
+        let was_grounded = car.is_on_ground;
         step_car_with(&mut car, &tick_controls, &tick_cfg, adapter, dt);
 
-        // --- car vs world walls / obstacles (hitbox corner sweeps) ---
-        self.last_hit = self.resolve_car_hull(adapter, &mut car, start_pos, start_rot, hitbox);
+        // --- car vs world walls / obstacles (sliding hitbox sweep) ---
+        self.last_hit = self.resolve_car_hull(adapter, &mut car, start_pos, start_rot, hitbox, was_grounded);
 
         // --- ball ---
         if let Some(mut ball) = self.ball.take() {
@@ -1430,9 +1464,21 @@ impl Game {
             self.air_time += dt;
             let below_hard = car.pos.z < self.last_ground.0.z - FALL_HARD_DROP_UU;
             let below_soft_too_long = self.air_time > FALL_AIR_LIMIT_S && car.pos.z < self.last_ground.0.z - FALL_SOFT_DROP_UU;
-            if below_hard || below_soft_too_long {
+            // Drove / fell off the map edge: well below the last ground and there is no walkable
+            // surface anywhere below (only void), so recover instead of falling for seconds.
+            let into_the_void = !below_hard
+                && !below_soft_too_long
+                && self.air_time > FALL_VOID_MIN_AIR_S
+                && car.pos.z < self.last_ground.0.z - FALL_VOID_DROP_UU
+                && !adapter
+                    .raycast(car.pos, Vec3::NEG_Z, FALL_VOID_PROBE_DOWN_UU)
+                    .is_some_and(|hit| hit.normal.z >= 0.5);
+            if below_hard || below_soft_too_long || into_the_void {
                 self.car = Some(car);
-                self.recover_car(adapter.host, if below_hard { "fell out of the world" } else { "long fall" });
+                self.recover_car(
+                    adapter.host,
+                    if below_hard || into_the_void { "fell out of the world" } else { "long fall" },
+                );
                 if let Some(c) = self.car.as_ref() {
                     self.prev_car = (c.pos, c.rot);
                     self.cur_car = (c.pos, c.rot);
@@ -1446,17 +1492,24 @@ impl Game {
         self.car = Some(car);
     }
 
-    /// Lowest height (uu, car-local up) a wall-hull probe ray starts from. The hitbox bottom corners
-    /// sit only 2.7 uu up on the Octane and 0.1 uu on the Dominus, while the world ray probe is a
-    /// 1 uu sphere: probing from the true bottom corners puts the sphere inside the ground and
-    /// snags on kerbs, low lips and steep terrain triangles beside the road, pinning the car and
-    /// cancelling its speed every tick. Starting 3 uu up clears anything the wheels roll over
-    /// (walls, props and ceilings are still hit by the upper corners and the raised bottom ones).
-    const HULL_PROBE_MIN_UP_UU: f32 = 3.0;
+    /// How far above the car origin the body-collision probes start while driving (uu). Kerbs,
+    /// stairs and low lips below this height are left to the core ground probe (which reaches
+    /// `30 uu` up and snaps the car onto them) instead of blocking it like a wall; anything taller
+    /// blocks. 26 uu = 26 cm: real kerbs/stairs are ~15-18 cm.
+    const HULL_STEP_CLEARANCE_UU: f32 = 26.0;
+    /// How far the body sweep stays off a wall it is sliding along (uu).
+    const HULL_SKIN_UU: f32 = 0.05;
 
-    /// Sweep the hitbox's 8 corners along the car's displacement and stop the car at the first
-    /// wall / prop / ceiling contact (floors are handled by the core's ground probe). Returns the
-    /// contact (fraction along the displacement, normal, core frame) when a wall was hit.
+    /// Sweep the hitbox corners along the car's displacement and slide along whatever walls /
+    /// props / ceilings are in the way.
+    ///
+    /// While driving, the probes are lifted to [`Self::HULL_STEP_CLEARANCE_UU`] so low steps are
+    /// climbed by the core ground probe instead of stopping the car; in the air the true hitbox
+    /// corners are swept. On contact the car advances to the surface and the rest of the
+    /// displacement is projected onto it (up to 3 slides), so hitting a wall at an angle slides
+    /// along it instead of stopping dead, and the velocity component into the surface is removed.
+    /// Floors / drivable slopes are skipped: the core ground model owns those. Returns the first
+    /// contact (fraction along the displacement, normal, core frame).
     fn resolve_car_hull(
         &self,
         adapter: &WorldAdapter,
@@ -1464,41 +1517,117 @@ impl Game {
         prev_pos: Vec3,
         prev_rot: Quat,
         hitbox: &CarHitbox,
+        grounded: bool,
     ) -> Option<(f32, Vec3)> {
         let delta = car.pos - prev_pos;
-        let dist = delta.length();
-        if dist < 1e-4 {
+        let total = delta.length();
+        if total < 1e-4 {
             return None;
         }
-        let dir = delta / dist;
-        let mut best: Option<(f32, Vec3)> = None;
-        for mut local in hitbox.local_corners() {
-            local.z = local.z.max(Self::HULL_PROBE_MIN_UP_UU);
-            let p0 = prev_pos + prev_rot * local;
-            let Some(hit) = adapter.raycast(p0, dir, dist + 0.05) else { continue };
-            // Floors, ramps and shallow slopes belong to the core ground model.
-            if hit.normal.z > 0.5 {
-                continue;
-            }
-            let f = (hit.distance / dist).clamp(0.0, 1.0);
-            if best.map_or(true, |(bf, _)| f < bf) {
-                best = Some((f, hit.normal));
-            }
+        let mut probes = [Vec3::ZERO; 8];
+        for (out, mut local) in probes.iter_mut().zip(hitbox.local_corners()) {
+            local.z = if grounded {
+                local.z.max(Self::HULL_STEP_CLEARANCE_UU)
+            } else {
+                local.z.max(2.0)
+            };
+            *out = prev_rot * local;
         }
-        if let Some((f, n)) = best {
-            // A probe that starts already touching a surface only counts when the car is moving
-            // into it; grazing / pulling away leaves the motion alone.
-            let vn = car.vel.dot(n);
-            if f > 0.0 || vn < 0.0 {
-                car.pos = prev_pos + delta * f;
+
+        let mut pos = prev_pos;
+        let mut remaining = delta;
+        let mut travelled = 0.0f32;
+        let mut first: Option<(f32, Vec3)> = None;
+        for _ in 0..3 {
+            let rem = remaining.length();
+            if rem < 1e-4 {
+                break;
             }
+            let dir = remaining / rem;
+            let mut best: Option<(f32, Vec3)> = None;
+            for p in &probes {
+                let Some(hit) = adapter.raycast(pos + *p, dir, rem + Self::HULL_SKIN_UU) else { continue };
+                // Floors, ramps and drivable slopes belong to the core ground model (which climbs
+                // whatever is within its probe reach). While driving, downward-facing normals are
+                // ignored too: at the bottom of a slope the lifted corner probes can poke into
+                // the flat ground / terrain seams ahead and come back with a "ceiling" normal,
+                // which used to clamp the car and kill its speed at every slope-to-flat
+                // transition. Ceilings still block the airborne hitbox.
+                if hit.normal.z >= 0.5 || (grounded && hit.normal.z < -0.5) {
+                    continue;
+                }
+                let f = (hit.distance / rem).clamp(0.0, 1.0);
+                // A probe that starts touching a surface only counts when moving into it.
+                if f <= 0.0 && remaining.dot(hit.normal) >= 0.0 {
+                    continue;
+                }
+                if best.map_or(true, |(bf, _)| f < bf) {
+                    best = Some((f, hit.normal));
+                }
+            }
+            let Some((f, n)) = best else {
+                pos += remaining;
+                break;
+            };
+            if first.is_none() {
+                first = Some(((travelled + rem * f) / total, n));
+            }
+            let n = n.normalize_or_zero();
+            pos += dir * (rem * f);
+            travelled += rem * f;
+            // Step off the surface so the next sweep starts free, then slide the rest along it.
+            pos += n * Self::HULL_SKIN_UU;
+            let rest = dir * (rem * (1.0 - f));
+            remaining = rest - n * rest.dot(n);
+        }
+        car.pos = pos;
+        if let Some((f, n)) = first {
+            if self.trace {
+                let g = adapter.to_game(pos);
+                self.say(
+                    adapter.host,
+                    format!(
+                        "trace wall t {:.2} pos=({:.2},{:.2},{:.2})m f={:.2} n=({:.2},{:.2},{:.2}) spd={:.0}",
+                        self.clock,
+                        nz(g[0]),
+                        nz(g[1]),
+                        nz(g[2]),
+                        f,
+                        n.x,
+                        n.y,
+                        n.z,
+                        car.vel.length()
+                    ),
+                );
+            }
+            let vn = car.vel.dot(n);
             if vn < 0.0 {
                 car.vel -= n * vn;
             }
-            return Some((f, n));
+            // Wall scrape: the core ground model (Rocket League's) has strong lateral grip and no
+            // wall deflections, so a car whose heading points into a wall would grind to a halt
+            // facing it while the wall holds it. Turn the heading along the wall (at most
+            // `HULL_SCRAPE_TURN_RAD` per tick) so it rubs past nose-first and keeps its speed.
+            let up = car.up().normalize_or_zero();
+            let up = if up == Vec3::ZERO { Vec3::Z } else { up };
+            if n.dot(up).abs() < 0.5 {
+                let fwd = car.rot * Vec3::X;
+                let f_par = fwd - n * fwd.dot(n);
+                if f_par.length() > 0.25 {
+                    let ang = fwd.cross(f_par).dot(up).atan2(fwd.dot(f_par));
+                    if ang.abs() > 1e-4 {
+                        let d = ang.clamp(-Self::HULL_SCRAPE_TURN_RAD, Self::HULL_SCRAPE_TURN_RAD);
+                        car.rot = (Quat::from_axis_angle(up, d) * car.rot).normalize();
+                    }
+                }
+            }
         }
-        None
+        first
     }
+
+    /// Most the heading may turn toward a wall it is scraping along in one tick (rad, 0.10 rad at
+    /// 120 Hz = 12 rad/s: a 45° hit lines up with the wall in about 0.07 s).
+    const HULL_SCRAPE_TURN_RAD: f32 = 0.10;
 
     /// Chase camera + HUD + skater-streaming follow for the current frame.
     fn fill_car_output(&mut self, _host: &dyn Host, frame: &FrameInput, out: &mut Output) {
@@ -1650,6 +1779,12 @@ impl Game {
                     // No CarControls override: `scripted_frame` feeds the real `read_controls`.
                     self.test_controls = None;
                     if t >= 6.5 && !self.test.exited {
+                        self.exit_requested = true;
+                    }
+                }
+                TestKind::Tour => {
+                    self.test_controls = None;
+                    if t >= 11.2 && !self.test.exited {
                         self.exit_requested = true;
                     }
                 }

@@ -66,21 +66,35 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
     car stays parked.
   * **Car mode**: `possess = 1`. A fixed 120 Hz accumulator (max 16 ticks/frame) runs
     `step_car_with` + `step_ball_with` with `WorldAdapter`, then:
-    * **car hull collision**: the hitbox's 8 corners (`CarHitbox::local_corners`) are raycast
-      along the car's displacement; the earliest non-floor hit (normal.z â‰¤ 0.5) clamps the car's
-      position and cancels the velocity component into the wall (ceiling hits included; floors
-      and shallow slopes are left to the core's ground probe). Probe origins are raised to at
-      least 3 uu above the car origin (`HULL_PROBE_MIN_UP_UU`): the hitbox bottom corners sit
-      2.7 uu up on the Octane but only 0.1 uu on the Dominus, and the world ray probe is a 1 uu
-      sphere, so probing from the true bottom corners put the sphere inside the ground and
-      snagged on kerbs, low lips and steep terrain triangles beside the road (the car was pinned
-      and its speed cancelled every tick). A probe that starts already touching only counts when
-      the car is moving into it;
+    * **terrain (framework `sim.rs` / `rl_mechanics` 27507a1)**: `step_car_with` runs the Rocket
+      League ground model in the ground's tangent plane: the body's up axis follows the terrain
+      normal on slopes, steering turns about it, drive/brake/boost act along the plane and
+      gravity's tangential component pulls along the slope (zero on flat ground, so all RocketSim
+      fixtures are unchanged). The ground probe starts 30 uu above the car and reaches 25 uu below
+      it (`GROUND_PROBE_UP`, `GROUND_SNAP_DOWN`): kerbs / low lips up to ~25 cm are climbed by
+      snapping onto them, downhills keep the wheels planted at any speed, drops deeper than 25 cm
+      go airborne. Airborne landings cast a ray from 8 uu above the previous position to 1 uu
+      below the new one, at the new x/y, so fast falls cannot tunnel and a probe that starts
+      touching or slightly inside the surface still lands (the old 2 uu / 4 uu probe failed on any
+      uphill and the old landing ray, starting on/inside the floor, missed: the car went airborne
+      and fell through the map);
+    * **car hull collision**: while driving, the hitbox's 8 corners (`CarHitbox::local_corners`)
+      are lifted to 26 uu above the car origin (`HULL_STEP_CLEARANCE_UU`), swept along the
+      displacement and slid along the first non-floor surface (normal.z < 0.5; ceilings included,
+      floors/drivable slopes skipped). Kerbs and stairs below 26 cm are therefore climbed by the
+      ground probe instead of blocking the car, and anything taller blocks. On contact the car
+      advances to the surface and the rest of the displacement is projected onto the wall (up to 3
+      slides, 0.05 uu skin), the velocity component into the surface is removed, and the heading
+      is turned toward the wall direction (at most 0.10 rad/tick): the car rubs along a wall
+      nose-first and keeps its speed instead of grinding to a halt. In the air the true hitbox
+      corners are swept;
     * **ball hit**: `collide_car_ball` (framework) â€” pushes the ball out of the box, contact
       impulse with 180:30 mass ratio, RocketSim `Ball::_OnHit` extra hit impulse (two-tick
       cooldown), speed clamp; extra impulses > 50 uu/s are logged;
-    * **fall safety**: more than 120 m below the last ground, or 8 s in the air 20 m below it,
-      recovers to the last grounded pose;
+    * **fall safety**: recovers to the last grounded pose when more than 50 m below the last
+      ground, or 5 s in the air 15 m below it, or (driving off a map edge into the void) after
+      0.6 s airborne more than 5 m below the last ground with a 500 m downward probe finding no
+      walkable surface below; a fall with ground under it (e.g. off a roof) is left alone to land;
     * **hidden skater follow**: when grounded and more than 20 m from the last placement for
       1.5 s, `place` moves the hidden skater to the car so the world streams along (like bhop);
     * **exit**: F/Enter/Back (View) (press edge) -> `place` the skater on the first free ground
@@ -101,8 +115,11 @@ matching quaternion conjugation for orientations (`Units::rot_to_engine_yup`).
   * **HUD**: `"<Car>  <speed> uu/s (<m/s>)  Boost <n>%[  SUPERSONIC]"` (â‰¤ 63 bytes).
   * **Pause / loss of control**: `held` stops ticks but keeps `possess` and the camera; `allowed=0`
     or `enabled=0` releases the car and places the skater; a new `scene` clears car and ball.
-  * **Test scripts** (`SKATE3_PLUGIN_TEST="drive|ball|spawn"` in hidden runs) drive the same
-    functions the inputs use and log state every 0.5 s.
+  * **Test scripts** (`SKATE3_PLUGIN_TEST="drive|ball|spawn|keys|tour"` in hidden runs) drive the
+    same functions the inputs use and log state every 0.5 s; `keys` and `tour` synthesise keyboard
+    input so the real `read_controls` path runs (`tour`: W 0.6-3.2 s, W+D 3.2-4.2 s, W 4.2-6.2 s,
+    W+A 6.2-7.2 s, W 7.2-9.4 s, S brake 9.4-10.4 s, exit 11.2 s). `trace` (also in normal play)
+    logs position, velocity, ground flag, body tilt, mapped controls and hull contact every 0.25 s.
 * `tools/build_pack.py` â€” release build with `-C target-feature=+crt-static` (DLL depends only on
   system DLLs, exports `s3_plugin_api`), stages `dist/RocketLeague/` (`info.json`, `thumb.png`,
   `README.txt`, `mod/plugin.dll`, optional `mod/models/` incl. `.s3mesh`), zips `dist/RocketLeague.sce`.
@@ -155,7 +172,7 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
 ## Tested
 
 * `cargo test -p rl_mechanics_skate3`: 5 unit tests (host adapter, ABI layout/table, settings rows
-  match the game option tables and RL defaults) + 22 integration tests with a fake flat-floor/arena
+  match the game option tables and RL defaults) + 25 integration tests with a fake flat-floor/arena
   world (incl. draw hook behaviour and old 56-byte host compatibility): skater default, spawn
   positions, enter range + instant enter, exit placement, model switch + settings (Dominus hitbox,
   start boost, camera FOV), pad + keyboard driving to 2300 uu/s with HUD and camera checks,
@@ -169,11 +186,28 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
   releasing_throttle_coasts_instead_of_stopping,
   hidden_keys_script_drives_and_coasts_through_the_real_controls,
   dominus_crosses_low_lips_instead_of_being_stopped_by_the_ground_level_probe (a 1.5 cm lip that
-  the old ground-level Dominus probes snagged on). The hidden-run `keys` script drives the real
-  keyboard path in the installed game at the University career spawn: with a Dominus it now coasts
-  999 -> 859 -> 715 -> 571 -> 431 -> 286 -> 142 -> 0 uu/s over 1.9 s after W is released (the old
-  hull probes pinned it at the snow-bank lip 0.9 m from the spawn with `hit=f0.00` every tick);
-  `trace` logs the car state and mapped controls every 0.25 s in normal play too.
+  the old ground-level Dominus probes snagged on), car_climbs_a_16cm_kerb_without_stopping (a
+  16 cm kerb world: up onto the top at y = 0.16 m and keeps > 300 uu/s past it) and
+  car_slides_along_a_wall_when_hitting_it_at_an_angle (45 degree hit on an arena wall: stays
+  scraping at ~4.0 m, slides > 3 m along the wall and keeps > 300 uu/s), and
+  driving_off_the_map_edge_recovers_within_about_a_second_not_seconds_of_falling (a cliff world
+  with the void beyond: recovery fires within 2.7 s of spawning and puts the car back on the last
+  ground at the edge).
+  The framework `rl_mechanics` has its own terrain tests (52 tests + 2 doctests): climbing and
+  descending a 20 degree slope aligned to its normal with gravity along it, jumping and landing
+  back on the slope, climbing an 18 uu step and stepping down 12 uu, and landing through a host
+  that ignores rays starting touching or inside the floor.
+  The hidden-run `keys` script drives the real keyboard path in the installed game at the
+  University career spawn: with a Dominus it coasts 999 -> 859 -> 715 -> 571 -> 431 -> 286 -> 142
+  -> 0 uu/s over 1.9 s after W is released. The `tour` script (same spawn) climbs the curved bank
+  smoothly from y = 74.0 m to 81.0 m (body tilt up.z = 0.90, a 26 degree slope) at 1000-1200
+  uu/s with no speed loss at the crest (the old 2 uu probe went airborne and free-fell out of
+  the world right here, and the old plane-lifted hull probes clamped the car at the crest and at
+  the bottom of the slope). The blind script then drives into a steep 69 degree face at the top
+  (it blocks and the heading scrapes along it) and off the edge of the top platform over the
+  void, where the void probe recovers the car to the last ground about 1 s later instead of
+  free-falling for 4 s. `trace` logs the car state and mapped controls every 0.25 s in normal
+  play too; hull contacts add `trace wall` lines with the normal speed at contact.
 * Hidden runs in the real installed game (0.3.x build 931377, University career spawn
   `308.68, 75.05, -438.96`), scratch profile/config, `--hidden --mute-audio --no-controller
   --menu-open 0 --mod rocket-league=on --plugins-dir dist`:
@@ -199,7 +233,9 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
 
 ## Open items
 
-* Car-world hits could bounce/tumble via a rigid-body response instead of cancelling normal
-  velocity; wall-riding is not supported (ground model is flat-floor yaw only).
+* Car-world hits slide along walls with the nose turned toward the wall (no bounce/tumble via a
+  rigid-body response); wall-riding is not supported (no full 3D ground frame: the ground probe
+  is a single downward ray, so the car follows the terrain normal under its centre, not four
+  independent wheel contacts).
 * A prompt in skater mode ("Press F to enter") needs a HUD that is visible without `possess`
   (ABI v1 only draws HUD while possessing); today the press is logged only.

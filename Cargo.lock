@@ -11,7 +11,7 @@ checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
 [[package]]
 name = "rl_mechanics"
 version = "0.1.0"
-source = "git+https://github.com/chuggingbeans/rl-mechanics.git?rev=86ffb9e813914fbec06ce38634940ba2127d679d#86ffb9e813914fbec06ce38634940ba2127d679d"
+source = "git+https://github.com/chuggingbeans/rl-mechanics.git?rev=27507a149e5173bfc3713f9e30871e522375fdd5#27507a149e5173bfc3713f9e30871e522375fdd5"
 dependencies = [
  "glam",
 ]

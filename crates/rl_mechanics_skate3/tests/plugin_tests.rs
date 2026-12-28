@@ -1292,7 +1292,7 @@ fn releasing_throttle_coasts_instead_of_stopping() {
     }
     let fast = game.car().unwrap().vel.length();
     assert!(fast > 1200.0, "drove to speed: {fast}");
-    let mut coast = base.clone();
+    let coast = base.clone();
     let mut last = fast;
     for i in 0..90 {
         run(&mut game, &host, &coast);
@@ -1430,6 +1430,209 @@ fn dominus_crosses_low_lips_instead_of_being_stopped_by_the_ground_level_probe()
     let speed = car.vel.length();
     assert!(g.z > 4.5, "drove over the 1.5 cm lip (old ground-level probes pinned the car at z ~ 1.2): {g:?}");
     assert!(speed > 700.0, "still at driving speed after the lip: {speed}");
+}
+
+/// Spawn the car ahead of `base.player` and enter it: the skater stands 1.5 m ahead along the
+/// camera forward (within the 2.5 m enter range of the hitbox).
+fn spawn_and_enter<H: Host>(game: &mut Game, host: &H, base: &FrameInput) -> Output {
+    tap_keys(game, host, base.clone(), &[VK_F5]);
+    let mut near = base.clone();
+    let (fx, fz) = (base.camera_forward[0], base.camera_forward[2]);
+    let l = (fx * fx + fz * fz).sqrt().max(1e-4);
+    near.player = [base.player[0] + fx / l * 1.5, base.player[1], base.player[2] + fz / l * 1.5];
+    tap_keys(game, host, near, &[VK_F])
+}
+
+/// Approach at y = 0, then a kerb top at y = `kerb_h` for z >= `kerb_z` (a step up).
+struct KerbWorld {
+    kerb_z: f32,
+    kerb_h: f32,
+    logs: RefCell<Vec<String>>,
+}
+
+impl Host for KerbWorld {
+    fn log(&self, line: &str) {
+        self.logs.borrow_mut().push(line.to_string());
+    }
+
+    fn sweep(&self, a: [f32; 3], b: [f32; 3], radius: f32) -> Option<SweepHit> {
+        let a = Vec3::from_array(a);
+        let delta = Vec3::from_array(b) - a;
+        // Finite patches: floor, kerb top, riser. Each is a plane clipped to its area.
+        let patches: [(Vec3, Vec3, u8); 3] = [
+            (Vec3::ZERO, Vec3::Y, 0),                            // floor y = 0, z <= kerb_z
+            (Vec3::new(0.0, self.kerb_h, 0.0), Vec3::Y, 1),      // kerb top, z >= kerb_z
+            (Vec3::new(0.0, 0.0, self.kerb_z), Vec3::NEG_Z, 2),  // riser at z = kerb_z, 0 <= y <= kerb_h
+        ];
+        let mut best: Option<SweepHit> = None;
+        for (point, normal, kind) in patches {
+            let s0 = (a - point).dot(normal) - radius;
+            let ds = delta.dot(normal);
+            let fraction = if s0 <= 0.0 {
+                if ds < -1e-6 {
+                    0.0
+                } else {
+                    continue;
+                }
+            } else if ds < 0.0 && s0 + ds <= 0.0 {
+                s0 / -ds
+            } else {
+                continue;
+            };
+            if fraction > 1.0 {
+                continue;
+            }
+            let center = a + delta * fraction;
+            let contact = center - normal * radius;
+            let inside = match kind {
+                0 => contact.z <= self.kerb_z,
+                1 => contact.z >= self.kerb_z,
+                _ => contact.y <= self.kerb_h + 1e-4 && contact.y >= -1.0,
+            };
+            if !inside {
+                continue;
+            }
+            if best.map_or(true, |h| fraction < h.fraction) {
+                best = Some(SweepHit { fraction, position: contact.to_array(), normal: normal.to_array() });
+            }
+        }
+        best
+    }
+}
+
+#[test]
+fn car_climbs_a_16cm_kerb_without_stopping() {
+    let host = KerbWorld { kerb_z: 3.0, kerb_h: 0.16, logs: RefCell::new(Vec::new()) };
+    let mut game = Game::new("");
+    let mut base = frame(1.0 / 60.0);
+    base.player = [0.0, 0.0, -3.0];
+    base.camera_forward = [0.0, 0.0, 1.0];
+    let out = spawn_and_enter(&mut game, &host, &base);
+    assert!(out.possess);
+    let start = game_pos(game.car().unwrap().pos);
+    assert!(start.z < 1.0, "spawned before the kerb at z = 3: {start:?}");
+
+    let mut drive = base.clone();
+    drive.pad_connected = true;
+    drive.right_trigger = 255;
+    let mut slowest_past_kerb = f32::MAX;
+    for _ in 0..150 {
+        run(&mut game, &host, &drive);
+        let car = game.car().unwrap();
+        let g = game_pos(car.pos);
+        if g.z > 3.6 {
+            slowest_past_kerb = slowest_past_kerb.min(car.vel.length());
+        }
+    }
+    let car = game.car().unwrap().clone();
+    let g = game_pos(car.pos);
+    assert!((g.y - 0.16).abs() < 0.03, "up on the kerb top: {g:?}");
+    assert!(g.z > 5.0, "kept driving over the kerb: {g:?}");
+    assert!(slowest_past_kerb > 300.0, "the kerb did not stop the car: slowest past it {slowest_past_kerb}");
+}
+
+#[test]
+fn car_slides_along_a_wall_when_hitting_it_at_an_angle() {
+    let host = MockWorld { min_x: -50.0, max_x: 4.5, min_z: -50.0, max_z: 50.0, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()) };
+    let mut game = Game::new("");
+    let mut base = frame(1.0 / 60.0);
+    base.player = [-0.5, 0.0, -0.5];
+    base.camera_forward = [1.0, 0.0, 1.0]; // 45 degrees into the x = 4.5 wall
+    let out = spawn_and_enter(&mut game, &host, &base);
+    assert!(out.possess);
+    let start = game_pos(game.car().unwrap().pos);
+
+    let mut drive = base.clone();
+    drive.pad_connected = true;
+    drive.right_trigger = 255;
+    for _ in 0..150 {
+        run(&mut game, &host, &drive);
+    }
+    let car = game.car().unwrap().clone();
+    let g = game_pos(car.pos);
+    let half_width = (CarHitbox::OCTANE.width * 0.5 + 1.0) * 0.01; // half width + 1 uu probe radius, metres
+    assert!(g.x <= 4.5 - half_width + 0.12 && g.x > 3.3, "scraping along the wall: {g:?}");
+    assert!(g.z - start.z > 3.0, "slid along the wall (+Z): start {start:?} now {g:?}");
+    assert!(car.vel.length() > 300.0, "kept its speed along the wall: {:?}", car.vel);
+}
+
+/// Floor at y = 0 for z <= `edge_z`, nothing beyond (a map edge over the void).
+struct CliffWorld {
+    edge_z: f32,
+    logs: RefCell<Vec<String>>,
+}
+
+impl Host for CliffWorld {
+    fn log(&self, line: &str) {
+        self.logs.borrow_mut().push(line.to_string());
+    }
+
+    fn sweep(&self, a: [f32; 3], b: [f32; 3], radius: f32) -> Option<SweepHit> {
+        let a = Vec3::from_array(a);
+        let delta = Vec3::from_array(b) - a;
+        let n = Vec3::Y;
+        let s0 = a.y - radius;
+        let ds = delta.y;
+        let fraction = if s0 <= 0.0 {
+            if ds < -1e-6 {
+                0.0
+            } else {
+                return None;
+            }
+        } else if ds < 0.0 && s0 + ds <= 0.0 {
+            s0 / -ds
+        } else {
+            return None;
+        };
+        if fraction > 1.0 {
+            return None;
+        }
+        let center = a + delta * fraction;
+        let contact = center - n * radius;
+        if contact.z > self.edge_z {
+            return None;
+        }
+        Some(SweepHit { fraction, position: contact.to_array(), normal: n.to_array() })
+    }
+}
+
+#[test]
+fn driving_off_the_map_edge_recovers_within_about_a_second_not_seconds_of_falling() {
+    let host = CliffWorld { edge_z: 4.0, logs: RefCell::new(Vec::new()) };
+    let mut game = Game::new("");
+    let mut base = frame(1.0 / 60.0);
+    base.player = [0.0, 0.0, -3.0];
+    base.camera_forward = [0.0, 0.0, 1.0];
+    let out = spawn_and_enter(&mut game, &host, &base);
+    assert!(out.possess);
+    let mut drive = base.clone();
+    drive.pad_connected = true;
+    drive.right_trigger = 255;
+    let mut recovered_at = None;
+    for i in 0..180 {
+        run(&mut game, &host, &drive);
+        if host.logs.borrow().iter().any(|l| l.contains("fell out of the world")) {
+            recovered_at = Some(i);
+            break;
+        }
+    }
+    let at = recovered_at.expect("recovered after falling off the map edge");
+    assert!(at < 160, "recovered within 2.7 s of spawning (frame {at}): not seconds of free fall");
+    {
+        let logs = host.logs.borrow();
+        assert!(
+            logs.iter().any(|l| l.contains("to last ground (0.00, 0.00,")),
+            "recovered to the last grounded pose on the cliff: {logs:?}"
+        );
+    }
+    // Release the throttle: the recovered car settles on the last ground at the edge.
+    for _ in 0..10 {
+        run(&mut game, &host, &base);
+    }
+    let car = game.car().unwrap().clone();
+    let g = game_pos(car.pos);
+    assert!(g.y.abs() < 0.05 && g.z <= 4.2, "put back on the last ground at the edge: {g:?}");
+    assert!(car.is_on_ground, "on the ground after recovery");
 }
 
 // ---------------------------------------------------------------------------------------------

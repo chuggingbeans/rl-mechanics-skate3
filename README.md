@@ -86,9 +86,13 @@ Swivel Speed (**2.5**).
 
 ## What it does
 
-* **Any map:** the car's ground probe, landing rays, hitbox hull sweeps and the ball's sphere
-  sweep all go through `host->sweep` (the game's own collision), so ground, walls, props and
-  custom maps work without any map data.
+* **Any map, terrain-aware:** the car's ground probe, landing rays, sliding hitbox sweep and the
+  ball's sphere sweep all go through `host->sweep` (the game's own collision), so ground, walls,
+  props and custom maps work without any map data. The ground probe starts 30 uu (30 cm) above the
+  car and reaches 25 uu below it, so kerbs / low lips (up to ~25 cm) are climbed, downhills keep
+  the wheels planted and bigger drops go airborne; on slopes the car body pitches/rolls with the
+  terrain normal and gravity pulls along the slope. Landings start their probe slightly above the
+  previous position, so a car never falls through the map at a seam or after a missed probe.
 * **Real hitboxes:** Octane `118.007 × 84.1994 × 36.1591` uu (centre `13.8757` forward, `20.755`
   up, wheels `12.5`/`15.0`) and Dominus `127.927 × 83.2799 × 31.3` (centre `9.0` forward, `15.75`
   up, wheels `12.0`/`13.5`) — RocketSim `CarConfig` minus Bullet's 2.5 uu margin, matching public
@@ -96,7 +100,12 @@ Swivel Speed (**2.5**).
   the ball hits (`collide_car_ball` in the framework: mass 180:30, RocketSim `Ball::_OnHit`
   extra hit impulse).
 * **Driving:** full `rl_mechanics` car model at 120 Hz — throttle/brake/steer curves, handbrake,
-  boost, jump, double jump, dodge (flip), flip-cancel, air control, gravity, speed/spin caps.
+  boost, jump, double jump, dodge (flip), flip-cancel, air control, gravity, speed/spin caps —
+  evaluated in the ground's tangent plane on slopes, so uphill is slower, downhill faster and a
+  jump pushes off along the slope normal.
+* **Walls and kerbs:** walls, props and ceilings are swept with the hitbox corners (`26 uu` above
+  the car while driving, so kerbs/stairs below that are climbed rather than blocking). Hitting a
+  wall at an angle slides along it and turns the nose toward the wall, keeping your speed.
 * **Ball:** full ball model (drag, bounce restitution/friction, spin-curved bounces, caps) and it
   keeps rolling on the map while you are back on the skater.
 * **Enter/exit:** the skater is untouched in skater mode; entering takes over the view/camera and
@@ -123,7 +132,8 @@ every row with the RL defaults above. Hidden test aid unchanged:
   drawn while the mod is disabled. Converted models go in `mod/models/` (`.glb` + `.s3mesh`),
   copied by the pack build from a local `--assets-dir` (third-party assets are not in this repo).
 * No skater-on-foot prompt text while near the car (ABI v1 only draws HUD while possessing).
-* Car–world hits cancel velocity into the surface (no wall bounce/tumble); no wall-riding.
+* Car–world hits cancel velocity into the surface and slide along it (no wall bounce/tumble); no
+  wall-riding or landing on steep cliff faces.
 * Car–ball friction/spin and car rotation from hits are not modelled (framework side).
 * No car–skater or car–car collision; the skater's own movement stays Skate 3's.
 * **No car audio yet** (engine, boost, jump, ball-hit sounds): the plugin ABI has no sound callback,
@@ -136,7 +146,7 @@ crates/rl_mechanics_skate3/          Rust cdylib + rlib (the plugin)
   src/abi.rs                         Skate 3 CE plugin ABI v1 structs + exported s3_plugin_api + callbacks (draw_mesh appended)
   src/host.rs                        Host trait over host->sweep/log, WorldAdapter (core CollisionWorld); Host::draw_mesh
   src/game.rs                        state machine: skater/car modes, spawning, enter/exit, ticks, camera, HUD, submit_draws()
-  tests/plugin_tests.rs              22 integration tests + 5 unit tests = 27 (incl. draw hook + old 56-byte host compat + settings/camera/keybind + coasting/low-lip tests)
+  tests/plugin_tests.rs              25 integration tests + 5 unit tests = 30 (incl. draw hook + old 56-byte host compat + settings/camera/keybind + coasting/kerb/wall-slide/void-recovery tests)
   pack/                              info.json, thumb.png, README.txt staged into RocketLeague.sce
   tools/build_pack.py                release build (static CRT) -> dist/RocketLeague.sce + optional --install; copies .s3mesh too
   tools/blender_export_s3mesh.py     Blender: export a game static mesh (.s3mesh) + embedded PNG textures
@@ -146,7 +156,7 @@ docs/SKATE3_PLUGIN.md                design, ABI notes, implementation status, t
 ## Build & test
 
 ```bash
-cargo test -p rl_mechanics_skate3          # 5 unit + 22 integration tests = 27
+cargo test -p rl_mechanics_skate3          # 5 unit + 25 integration tests = 30
 python crates/rl_mechanics_skate3/tools/build_pack.py            # release DLL + dist/RocketLeague.sce
 ```
 
@@ -161,12 +171,13 @@ The framework dependency is pinned by git revision in the root `Cargo.toml`.
 ### Hidden-run test aid
 
 `SKATE3_PLUGIN_TEST="drive"` (spawn, enter, boost+jump+dodge, report, exit), `"ball"` (spawn car
-+ ball, drive into the ball), `"spawn"` (enter/exit placement) or `"keys"` (scripted keyboard
-drive through the real `read_controls` path: W throttle, coast, W+D turn) drives a hidden run with
++ ball, drive into the ball), `"spawn"` (enter/exit placement), `"keys"` (scripted keyboard drive
+through the real `read_controls` path: W throttle, coast, W+D turn) or `"tour"` (11 s scripted
+drive around the map: hill climb, right turn, downhill, left turn, brake) drives a hidden run with
 no input and logs state every 0.5 s as `PLUGIN rocket-league: ...`. Add `trace` (e.g.
-`SKATE3_PLUGIN_TEST="keys trace"`, or just `trace` in a normal launch) for a `trace` line every
-0.25 s in the car: position, velocity, ground flag, mapped controls and wall-hull contact.
-Example:
+`SKATE3_PLUGIN_TEST="tour trace"`, or just `trace` in a normal launch) for a `trace` line every
+0.25 s in the car: position, velocity, ground flag, body tilt (up.z), mapped controls and
+wall-hull contact. Example:
 
 ```powershell
 $env:SKATE3_PLUGIN_TEST='drive'
