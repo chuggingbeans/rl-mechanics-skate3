@@ -36,9 +36,11 @@ embedded PNG textures), then build with `--assets-dir <converted dir>`:
 python crates/rl_mechanics_skate3/tools/build_pack.py --assets-dir <converted dir> --out <dist> --install <game>/gamedata/plugins
 ```
 
-Enable it in **Game Settings > Mods > Rocket League Mechanics > Enabled**, or launch with
-`--mod rocket-league=on`. It works in free roam (not in challenges, cutscenes, Replay Editor,
-Edit Skater, the park editor, demos or online challenge rounds) — same rules as every plugin.
+It comes switched on when the pack is in the game's plugins folder (`"default_on": true` in
+`info.json`); switch it off under **Game Settings > Mods > Rocket League Mechanics > Enabled**
+(or launch with `--mod rocket-league=off` / `=on`). It works in free roam (not in challenges,
+cutscenes, Replay Editor, Edit Skater, the park editor, demos or online challenge rounds) — same
+rules as every plugin.
 
 ## Controls
 
