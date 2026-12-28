@@ -32,7 +32,7 @@ are Rocket League's defaults for both.
 
 MOD SETTINGS (Game Settings > Mods > Rocket League Mechanics)
 -------------------------------------------------------------
-21 rows, saved under their key; Rocket League defaults in brackets. Pad option names show the
+27 rows, saved under their key; Rocket League defaults in brackets. Pad option names show the
 PlayStation button first and the Xbox name in brackets (the same button positions):
   Car                    Octane [default] / Dominus
   Start Boost            100 [default] / 33
@@ -58,6 +58,12 @@ PlayStation button first and the Xbox name in brackets (the same button position
   Camera Angle           -15, -12, -10, -8, -6, -5, -4, -3, -2, -1, 0 deg [default -3]
   Camera Stiffness       0.0..1.0 in 0.1 [default 0.5]
   Swivel Speed           1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0 [default 2.5]
+  World                  Rocket League arena [default] / Skate 3 map
+  Game Mode              Free Play [default] / Match (arena only: Free Play disables goals/score/kickoff reset)
+  Infinite Boost         On [default] / Off (Free Play only: keeps boost at 100% every tick, arena + map, in car)
+  Free Play: Reset Ball  D-pad Down [default] / any pad button (also F6)
+  Free Play: Reset Car    D-pad Up [default] / any pad button (also F8)
+  Free Play: Reset All    D-pad Right [default] / any pad button (also R)
 
 CAR HITBOXES
 ------------
@@ -86,5 +92,12 @@ every 0.5 s (PLUGIN rocket-league: ...). Build the pack with
 Unsigned dev packs load when the folder is put in the game's plugins folder (the launcher imports
 only signed packs; a folder placed there by hand is left alone).
 
-World row: Rocket League arena (default) or Skate 3 map. In arena mode: F6 resets the ball to centre,
-F8 recovers the car to the kickoff spot, F/Enter or pad Share/Back exits to the skater on the arena floor.
+World row: Rocket League arena (default) or Skate 3 map. Game Mode: Free Play (default) / Match.
+In arena Free Play: goal/score/kickoff-reset disabled (ball may enter the net and stays; pads still
+respawn); Match keeps goals/score/kickoff. Infinite Boost: On (default) / Off (Free Play only, keeps
+boost at 100% every tick, arena + map, in car). Free Play resets: Reset Ball (pad default D-pad
+Down / F6), Reset Car (pad default D-pad Up / F8), Reset All (pad default D-pad Right / R), rebindable.
+In arena mode: F6 resets the ball to centre, F8 recovers the car to the kickoff spot, F/Enter or pad
+Share/Back exits to the skater on the arena floor. 2D HUD draws via draw_rect/draw_text hooks (boost
+bar, speed, scoreboard/FREE PLAY, hints, FLIP RESET flash); hosts without those hooks fall back to
+the <=63-byte out.hud string. Arena meshes, wheels, boost flames and car audio are not done yet.

@@ -35,6 +35,21 @@ pub trait Host {
         let _ = (mesh, position, rotation, scale);
         false
     }
+
+    fn draw_rect(&self, x: f32, y: f32, w: f32, h: f32, rgba: u32, corner_radius: f32) -> bool {
+        let _ = (x, y, w, h, rgba, corner_radius);
+        false
+    }
+
+    fn draw_text(&self, text: &str, x: f32, y: f32, size: f32, rgba: u32, align: i32) -> bool {
+        let _ = (text, x, y, size, rgba, align);
+        false
+    }
+
+    // Sound hooks: wired in a later phase. Default no-ops.
+    fn sound_start(&self, _id: u32, _name: &str, _volume: f32, _pitch: f32, _looped: bool) -> bool { false }
+    fn sound_update(&self, _id: u32, _volume: f32, _pitch: f32) -> bool { false }
+    fn sound_stop(&self, _id: u32) -> bool { false }
 }
 
 /// Radius (uu) of the tiny sphere used to answer core raycasts with the host's sphere sweep.

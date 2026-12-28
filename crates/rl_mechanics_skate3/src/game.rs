@@ -27,9 +27,29 @@ const SPAWN_CAR_AHEAD_M: f32 = 3.6;
 /// Spawn distance: ball ahead of the skater / car, metres.
 const SPAWN_BALL_AHEAD_M: f32 = 2.6;
 /// Pack-relative paths of the static meshes handed to the host's draw hook (see tools/blender_export_s3mesh.py).
-const MODEL_CAR_OCTANE: &str = "mod/models/octane.s3mesh";
-const MODEL_CAR_DOMINUS: &str = "mod/models/dominus.s3mesh";
 const MODEL_BALL: &str = "mod/models/ball.s3mesh";
+const MODEL_ARENA: &str = "mod/models/arena.s3mesh";
+const MODEL_BOOSTPAD_BIG: &str = "mod/models/boostpad_big.s3mesh";
+const MODEL_BOOSTPAD_SMALL: &str = "mod/models/boostpad_small.s3mesh";
+const MODEL_BOOSTFLAME: &str = "mod/models/boostflame.s3mesh";
+const MODEL_OCTANE_BODY: &str = "mod/models/octane_body.s3mesh";
+const MODEL_OCTANE_WHEEL: &str = "mod/models/octane_wheel.s3mesh";
+const MODEL_DOMINUS_BODY: &str = "mod/models/dominus_body.s3mesh";
+const MODEL_DOMINUS_WHEEL: &str = "mod/models/dominus_wheel.s3mesh";
+
+// Wheel hub positions in car-local engine metres (+X forward, +Y up, +Z right), from glb_split_car.py.
+const OCTANE_WHEEL_HUBS_M: [[f32; 3]; 4] = [
+    [-0.55, 0.05, 0.42],
+    [-0.55, 0.05, -0.42],
+    [0.60, 0.05, 0.42],
+    [0.60, 0.05, -0.42],
+];
+const DOMINUS_WHEEL_HUBS_M: [[f32; 3]; 4] = [
+    [-0.60, 0.05, 0.45],
+    [-0.60, 0.05, -0.45],
+    [0.62, 0.05, 0.45],
+    [0.62, 0.05, -0.45],
+];
 /// Hidden skater follow distance (uu) and period (s), like First Person Bhop.
 const FOLLOW_DISTANCE_UU: f32 = 2000.0;
 const FOLLOW_INTERVAL_S: f64 = 1.5;
@@ -87,6 +107,7 @@ pub const VK_F5: u8 = 0x74;
 pub const VK_F6: u8 = 0x75;
 pub const VK_F7: u8 = 0x76;
 pub const VK_F8: u8 = 0x77;
+pub const VK_R: u8 = 0x52;
 
 /// Normalize tiny values and negative zero so log coordinates never print `-0.00`.
 #[inline]
@@ -221,6 +242,16 @@ pub struct Settings {
     pub camera_swivel_speed: usize,
     /// World: 0 = Rocket League arena, 1 = Skate 3 map.
     pub world: usize,
+    /// Game mode: 0 = Free Play, 1 = Match.
+    pub game_mode: usize,
+    /// Infinite boost in Free Play: 0 = On, 1 = Off.
+    pub infinite_boost: usize,
+    /// Free Play reset ball pad button index.
+    pub reset_ball_btn: usize,
+    /// Free Play reset car pad button index.
+    pub reset_car_btn: usize,
+    /// Free Play reset all pad button index.
+    pub reset_all_btn: usize,
 }
 
 impl Default for Settings {
@@ -248,6 +279,11 @@ impl Default for Settings {
             camera_stiffness: 5, // 0.5
             camera_swivel_speed: 3, // 2.5
             world: 0, // Rocket League arena
+            game_mode: 0, // Free Play
+            infinite_boost: 0, // On
+            reset_ball_btn: 9, // D-pad Down
+            reset_car_btn: 8, // D-pad Up
+            reset_all_btn: 11, // D-pad Right
         }
     }
 }
@@ -344,6 +380,26 @@ impl Settings {
 
     pub fn camera_swivel_speed_value(&self) -> f32 {
         value_at(&CAMERA_SWIVEL_SPEED_VALUES, self.camera_swivel_speed)
+    }
+
+    pub fn game_mode_free_play(&self) -> bool {
+        self.game_mode == 0
+    }
+
+    pub fn infinite_boost_on(&self) -> bool {
+        self.infinite_boost == 0
+    }
+
+    pub fn reset_ball_mask(&self) -> u16 {
+        Self::pad_mask(self.reset_ball_btn)
+    }
+
+    pub fn reset_car_mask(&self) -> u16 {
+        Self::pad_mask(self.reset_car_btn)
+    }
+
+    pub fn reset_all_mask(&self) -> u16 {
+        Self::pad_mask(self.reset_all_btn)
     }
 }
 
@@ -530,6 +586,8 @@ pub struct Game {
     /// Goal pending reset timer.
     arena_goal_pending: bool,
     arena_goal_time: f64,
+    flip_reset_flash_until: f64,
+    wheel_spin: f32,
 }
 
 impl Game {
@@ -553,15 +611,17 @@ impl Game {
                 _ => None,
             });
         let arena_word = test.split_whitespace().any(|w| w.eq_ignore_ascii_case("arena"));
+        let match_word = test.split_whitespace().any(|w| w.eq_ignore_ascii_case("match"));
         let mut settings = Settings::default();
-        // Hidden runs: no `arena` word (and non-empty test) keep map mode; empty (normal play)
-        // follows the mod default (arena).
         if test.trim().is_empty() {
             settings.world = 0;
-        } else if arena_word {
+        } else if arena_word || match_word {
             settings.world = 0;
         } else {
             settings.world = 1;
+        }
+        if match_word {
+            settings.game_mode = 1;
         }
         let car_kind = test_car.unwrap_or_else(|| CarChoice::from_index(settings.car));
         Self {
@@ -608,6 +668,8 @@ impl Game {
             arena_kickoff_needed: settings.world == 0,
             arena_goal_pending: false,
             arena_goal_time: 0.0,
+            flip_reset_flash_until: 0.0,
+            wheel_spin: 0.0,
         }
     }
 
@@ -691,6 +753,11 @@ impl Game {
                 self.settings.world = i.min(1);
                 self.pending_scene_reset = true;
             }
+            "game_mode" => self.settings.game_mode = i.min(1),
+            "infinite_boost" => self.settings.infinite_boost = i.min(1),
+            "reset_ball_btn" => self.settings.reset_ball_btn = i.min(PAD_BUTTON_MASKS.len() - 1),
+            "reset_car_btn" => self.settings.reset_car_btn = i.min(PAD_BUTTON_MASKS.len() - 1),
+            "reset_all_btn" => self.settings.reset_all_btn = i.min(PAD_BUTTON_MASKS.len() - 1),
             _ => {}
         }
     }
@@ -801,10 +868,25 @@ impl Game {
                         self.spawn_ball(host, frame);
                     }
                 }
-                if self.recover_pressed(frame) {
+                if self.reset_car_pressed(frame) {
                     if self.settings.world == 0 {
                         self.arena_recover_car(host, "manual recover");
                     } else {
+                        self.recover_car(host, "manual recover");
+                    }
+                }
+                if self.reset_all_pressed(frame) {
+                    if self.settings.world == 0 {
+                        if let Some(ball) = self.ball.as_mut() {
+                            let r = self.cfg.ball.radius;
+                            ball.pos = Vec3::new(0.0, 0.0, r);
+                            ball.vel = Vec3::ZERO;
+                            ball.ang_vel = Vec3::ZERO;
+                        }
+                        self.ball_rot = Quat::IDENTITY;
+                        self.arena_recover_car(host, "manual recover");
+                    } else {
+                        self.spawn_ball(host, frame);
                         self.recover_car(host, "manual recover");
                     }
                 }
@@ -820,8 +902,10 @@ impl Game {
         }
 
         if self.settings.world == 0 {
-            self.arena_goal_check(host);
-            self.arena_goal_timer(host);
+            if !self.settings.game_mode_free_play() {
+                self.arena_goal_check(host);
+                self.arena_goal_timer(host);
+            }
             for pad in self.arena_pads.iter_mut() {
                 if !pad.2 && self.clock >= pad.3 {
                     pad.2 = true;
@@ -877,7 +961,7 @@ impl Game {
 
     /// Diagnostics line (`SKATE3_PLUGIN_TEST="trace"`): car state + mapped controls + wall hits.
     fn trace_line(&self, host: &dyn Host) {
-        let Some(car) = self.car.as_ref() else { return };
+        let Some(car) = self.car.clone() else { return };
         let adapter = WorldAdapter::new(host);
         let mut g = adapter.to_game(car.pos);
         if self.settings.world == 0 {
@@ -918,13 +1002,95 @@ impl Game {
         );
     }
 
+    /// Rocket League-style 2D HUD drawn through the host's draw_rect/draw_text hooks.
+    fn draw_hud_2d(&mut self, host: &dyn Host, _frame: &FrameInput, car: &CarState) {
+        // Probe support with the first rect; old hosts return false and we skip everything.
+        if !host.draw_rect(0.80, 0.92, 0.16, 0.02, 0x101418C0, 0.0) {
+            return;
+        }
+        let boost = car.boost.amount.clamp(0.0, 100.0);
+        let fill_w = 0.16 * (boost / 100.0);
+        let fill_color = if boost >= 25.0 { 0x4AA3FFFF } else { 0xFF5A3DFF };
+        host.draw_rect(0.80, 0.92, fill_w, 0.02, fill_color, 0.0);
+        host.draw_text(&format!("{:.0}%", boost), 0.96, 0.875, 0.04, 0xFFFFFFFF, 2);
+        host.draw_text("BOOST", 0.96, 0.918, 0.016, 0xFFFFFFFF, 2);
+
+        // Bottom-left: car name, speed, supersonic, camera mode.
+        host.draw_text(self.car_kind.name(), 0.03, 0.865, 0.018, 0xFFFFFFFF, 0);
+        host.draw_text(&format!("{:.0} uu/s", car.vel.length()), 0.03, 0.895, 0.028, 0xFFFFFFFF, 0);
+        if car.is_supersonic {
+            host.draw_text("SUPERSONIC", 0.03, 0.930, 0.020, 0xFFAA3DFF, 0);
+        }
+        let cam_label = if self.ball_cam { "BALL CAM" } else { "CAR CAM" };
+        host.draw_text(cam_label, 0.03, 0.955, 0.016, 0xAAAAAAFF, 0);
+
+        // Top-centre scoreboard / free play.
+        host.draw_rect(0.36, 0.02, 0.28, 0.055, 0x101418C0, 0.0);
+        if self.settings.game_mode_free_play() {
+            host.draw_text("FREE PLAY", 0.50, 0.032, 0.030, 0xFFFFFFFF, 1);
+        } else {
+            host.draw_text("BLUE", 0.38, 0.030, 0.022, 0x4AA3FFFF, 0);
+            host.draw_text(&format!("{} - {}", self.arena_score_blue, self.arena_score_orange), 0.50, 0.028, 0.040, 0xFFFFFFFF, 1);
+            host.draw_text("ORANGE", 0.62, 0.030, 0.022, 0xFF8A3DFF, 2);
+            if self.arena_goal_pending {
+                let banner = if self.arena_score_blue > self.arena_score_orange { "BLUE SCORED" } else { "ORANGE SCORED" };
+                let color = if self.arena_score_blue > self.arena_score_orange { 0x4AA3FFFF } else { 0xFF8A3DFF };
+                host.draw_text(banner, 0.50, 0.085, 0.045, color, 1);
+            }
+        }
+
+        // Free Play hints (bottom-centre).
+        if self.settings.game_mode_free_play() {
+            let pad_names = [
+                "Cross (A)", "Circle (B)", "Square (X)", "Triangle (Y)", "L1 (LB)", "R1 (RB)",
+                "L3 (LS)", "R3 (RS)", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right",
+            ];
+            let name = |idx: usize| pad_names.get(idx).copied().unwrap_or("?");
+            let hint = format!(
+                "Reset Ball: {}   Reset Car: {}   Reset All: {}   (keys: F6 / F8 / R)",
+                name(self.settings.reset_ball_btn),
+                name(self.settings.reset_car_btn),
+                name(self.settings.reset_all_btn),
+            );
+            host.draw_text(&hint, 0.50, 0.965, 0.016, 0xCCCCCCFF, 1);
+        }
+
+        // Flip reset flash.
+        if self.flip_reset_flash_until > self.clock {
+            host.draw_text("FLIP RESET", 0.96, 0.840, 0.024, 0xFFCC3DFF, 2);
+        }
+    }
+
     /// Queue this frame's meshes with the host's draw hook: the parked/driven car and the ball, in
     /// any mode, in the game frame (metres, +Y up; car pose from `Units`; ball rolled by its spin).
     fn submit_draws(&mut self, host: &dyn Host, frame: &FrameInput) {
         let units = Units::STOCK;
+
+        // Arena (arena mode only).
+        if self.settings.world == 0 {
+            // arena mesh at origin
+            host.draw_mesh(MODEL_ARENA, ARENA_ORIGIN_M, [0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0]);
+            // boost pads: active only
+            for pad in &self.arena_pads {
+                if !pad.2 {
+                    continue;
+                }
+                let mesh = match pad.1 {
+                    BoostPadKind::Big => MODEL_BOOSTPAD_BIG,
+                    BoostPadKind::Small => MODEL_BOOSTPAD_SMALL,
+                };
+                // pad core pos (uu, +Z up) -> engine metres, +Y up; core xy -> engine x/z, z -> engine y
+                let mut pos = units.pos_to_engine_yup(pad.0);
+                pos[0] += ARENA_ORIGIN_M[0];
+                pos[1] = ARENA_ORIGIN_M[1] + 0.03;
+                pos[2] += ARENA_ORIGIN_M[2];
+                // small pulse for big pads
+                let scale = [1.0f32, 1.0f32, 1.0f32];
+                host.draw_mesh(mesh, pos, [0.0, 0.0, 0.0, 1.0], scale);
+            }
+        }
+
         if let Some(car) = &self.car {
-            // In the car, draw at the same interpolated pose as the camera (prev/cur tick + the
-            // accumulator fraction) so the mesh moves smoothly at display rates above 120 Hz.
             let (pos_core, rot_core) = if self.mode == Mode::Car {
                 let dt = self.cfg.tick_dt() as f64;
                 let alpha = (self.accumulator / dt).clamp(0.0, 1.0) as f32;
@@ -932,9 +1098,6 @@ impl Game {
             } else {
                 (car.pos, car.rot)
             };
-            // Ease the drawn orientation toward the physics one while driving: a landing snaps
-            // the physics car upright to the ground normal in one tick, and the mesh should settle
-            // into it instead of popping. (Parked on skater mode it is drawn exactly.)
             let draw_rot = if self.mode == Mode::Car {
                 if !self.visual_rot_ready {
                     self.visual_rot = rot_core;
@@ -955,11 +1118,53 @@ impl Game {
                 pos[2] += ARENA_ORIGIN_M[2];
             }
             let q = units.rot_to_engine_yup(draw_rot);
-            let mesh = match self.car_kind {
-                CarChoice::Octane => MODEL_CAR_OCTANE,
-                CarChoice::Dominus => MODEL_CAR_DOMINUS,
+
+            let (body_mesh, wheel_mesh, hubs_engine) = match self.car_kind {
+                CarChoice::Octane => (MODEL_OCTANE_BODY, MODEL_OCTANE_WHEEL, OCTANE_WHEEL_HUBS_M),
+                CarChoice::Dominus => (MODEL_DOMINUS_BODY, MODEL_DOMINUS_WHEEL, DOMINUS_WHEEL_HUBS_M),
             };
-            host.draw_mesh(mesh, pos, [q.x, q.y, q.z, q.w], [1.0, 1.0, 1.0]);
+
+            // Body
+            host.draw_mesh(body_mesh, pos, [q.x, q.y, q.z, q.w], [1.0, 1.0, 1.0]);
+
+            // Wheels
+            let steer = if self.mode == Mode::Car {
+                self.last_controls.steer * 0.45
+            } else {
+                0.0
+            };
+            let speed = car.vel.length();
+            let steer = steer / (1.0 + (speed * 0.001));
+            let spin = self.wheel_spin;
+            let car_rot_engine = q;
+            for (i, hub) in hubs_engine.iter().enumerate() {
+                let is_front = i < 2;
+                let steer_i = if is_front { steer } else { 0.0 };
+                let spin_i = spin * if i >= 2 { 1.0 } else { 1.0 };
+                // hub offset in engine metres (car-local) -> world
+                let hub_vec = glam::Vec3::from_array(*hub);
+                let rotated = car_rot_engine * hub_vec;
+                let wpos = [pos[0] + rotated.x, pos[1] + rotated.y, pos[2] + rotated.z];
+                // wheel rotation: car rot * steer (Y) * spin (Z)
+                let local_rot = glam::Quat::from_rotation_y(steer_i) * glam::Quat::from_rotation_z(spin_i);
+                let wrot = (car_rot_engine * local_rot).normalize();
+                host.draw_mesh(wheel_mesh, wpos, [wrot.x, wrot.y, wrot.z, wrot.w], [1.0, 1.0, 1.0]);
+            }
+
+            // Boost flame while boosting
+            if car.boost.is_boosting {
+                let flame_positions = [(-0.62f32, 0.18f32, -0.12f32), (-0.62f32, 0.18f32, 0.12f32)];
+                for (x, y, z) in flame_positions {
+                    let local = glam::Vec3::new(x, y, z);
+                    let rotated = car_rot_engine * local;
+                    let fpos = [pos[0] + rotated.x, pos[1] + rotated.y, pos[2] + rotated.z];
+                    // flicker scale
+                    let t = self.clock as f32;
+                    let sx = 0.6 + 0.65 * (0.5 + 0.5 * (t * 7.0).sin());
+                    let sy = 0.8 + 0.35 * (0.5 + 0.5 * (t * 9.0).sin());
+                    host.draw_mesh(MODEL_BOOSTFLAME, fpos, [q.x, q.y, q.z, q.w], [sx, sy, sy]);
+                }
+            }
         }
         if let Some(ball) = &self.ball {
             let mut pos = units.pos_to_engine_yup(ball.pos);
@@ -1012,6 +1217,8 @@ impl Game {
         self.last_controls = CarControls::default();
         self.arena_kickoff_needed = self.settings.world == 0;
         self.arena_goal_pending = false;
+        self.flip_reset_flash_until = 0.0;
+        self.wheel_spin = 0.0;
         if self.settings.world == 0 {
             self.arena_score_blue = 0;
             self.arena_score_orange = 0;
@@ -1051,12 +1258,17 @@ impl Game {
     }
 
     fn reset_ball_pressed(&self, frame: &FrameInput) -> bool {
-        self.btn_pressed(frame, PAD_DPAD_DOWN) || self.key_pressed(frame, VK_F6)
+        self.btn_pressed(frame, self.settings.reset_ball_mask()) || self.key_pressed(frame, VK_F6)
     }
 
-    fn recover_pressed(&self, frame: &FrameInput) -> bool {
-        self.btn_pressed(frame, PAD_DPAD_UP) || self.key_pressed(frame, VK_F8)
+    fn reset_car_pressed(&self, frame: &FrameInput) -> bool {
+        self.btn_pressed(frame, self.settings.reset_car_mask()) || self.key_pressed(frame, VK_F8)
     }
+
+    fn reset_all_pressed(&self, frame: &FrameInput) -> bool {
+        self.btn_pressed(frame, self.settings.reset_all_mask()) || self.key_pressed(frame, VK_R)
+    }
+
 
     fn stick(v: i16, dead: f32) -> f32 {
         let x = (v as f32 / 32767.0).clamp(-1.0, 1.0);
@@ -1590,6 +1802,7 @@ impl Game {
         self.last_hit = None;
         self.last_controls = CarControls::default();
         self.arena_kickoff_needed = false;
+        self.wheel_spin = 0.0;
         host.log("arena kickoff");
     }
 
@@ -1636,6 +1849,7 @@ impl Game {
         self.last_hit = None;
         self.last_controls = CarControls::default();
         self.arena_goal_pending = false;
+        self.wheel_spin = 0.0;
         host.log("arena kickoff");
     }
 
@@ -1658,6 +1872,7 @@ impl Game {
         self.last_ground = (pos, rot);
         self.cam_ready = false;
         self.visual_rot_ready = false;
+        self.wheel_spin = 0.0;
         host.log(&format!("arena recover ({})", why));
     }
 
@@ -1680,6 +1895,15 @@ impl Game {
             };
             self.last_controls = c;
             self.simulate_tick_arena(host, &c, dt, &hitbox);
+        }
+        if let Some(car) = self.car.as_ref() {
+            let fwd = car.vel.dot(car.rot * glam::Vec3::X);
+            self.wheel_spin += (fwd / 0.16) * seconds as f32;
+        }
+        if self.settings.game_mode_free_play() && self.settings.infinite_boost_on() {
+            if let Some(car) = self.car.as_mut() {
+                car.boost.amount = BOOST_MAX;
+            }
         }
         if self.accumulator >= dt as f64 {
             self.accumulator %= dt as f64;
@@ -1708,6 +1932,10 @@ impl Game {
             let tick = self.tick;
             let hit = collide_car_ball(&mut car, &mut ball, hitbox, &tick_cfg, &mut self.hit_tracker, tick);
             if let Some(h) = hit {
+                if h.flip_reset {
+                    host.log("flip reset");
+                    self.flip_reset_flash_until = self.clock + 0.6;
+                }
                 if let Some(extra) = h.extra_hit_vel {
                     if extra.length() > 50.0 {
                         host.log(&format!("ball hit by {}: extra impulse", self.car_kind.name()));
@@ -1836,6 +2064,11 @@ impl Game {
             self.last_controls = c;
             self.simulate_tick(&adapter, &c, dt, &hitbox);
         }
+        if self.settings.game_mode_free_play() && self.settings.infinite_boost_on() {
+            if let Some(car) = self.car.as_mut() {
+                car.boost.amount = BOOST_MAX;
+            }
+        }
         if self.accumulator >= dt as f64 {
             self.accumulator %= dt as f64; // far behind (hitch): drop the excess
         }
@@ -1881,6 +2114,10 @@ impl Game {
             let tick = self.tick;
             let hit = collide_car_ball(&mut car, &mut ball, hitbox, &tick_cfg, &mut self.hit_tracker, tick);
             if let Some(h) = hit {
+                if h.flip_reset {
+                    adapter.host.log("flip reset");
+                    self.flip_reset_flash_until = self.clock + 0.6;
+                }
                 if let Some(extra) = h.extra_hit_vel {
                     if extra.length() > 50.0 {
                         let bg = adapter.to_game(ball.pos);
@@ -2080,8 +2317,8 @@ impl Game {
     const DRAW_ROT_RATE: f32 = 18.0;
 
     /// Chase camera + HUD + skater-streaming follow for the current frame.
-    fn fill_car_output(&mut self, _host: &dyn Host, frame: &FrameInput, out: &mut Output) {
-        let Some(car) = self.car.as_ref() else { return };
+    fn fill_car_output(&mut self, host: &dyn Host, frame: &FrameInput, out: &mut Output) {
+        let Some(car) = self.car.clone() else { return };
         let units = Units::STOCK;
         let dt = self.cfg.tick_dt() as f64;
         let alpha = (self.accumulator / dt).clamp(0.0, 1.0) as f32;
@@ -2195,10 +2432,14 @@ impl Game {
         let name = self.car_kind.name();
         let boost = car.boost.amount.round() as i32;
         let mut hud = if self.settings.world == 0 {
-            let mut h = format!(
-                "BLU {} - {} ORG  Boost {}%  {:.0} uu/s",
-                self.arena_score_blue, self.arena_score_orange, boost, speed
-            );
+            let mut h = if self.settings.game_mode_free_play() {
+                format!("FREE PLAY  Boost {}%  {:.0} uu/s", boost, speed)
+            } else {
+                format!(
+                    "BLU {} - {} ORG  Boost {}%  {:.0} uu/s",
+                    self.arena_score_blue, self.arena_score_orange, boost, speed
+                )
+            };
             if car.is_supersonic {
                 h.push_str("  SUP");
             }
@@ -2218,6 +2459,9 @@ impl Game {
             hud.truncate(cut);
         }
         out.hud = hud;
+
+        // RL-style 2D HUD (degrades to the string above on hosts without draw_rect).
+        self.draw_hud_2d(host, frame, &car);
 
         // Hidden skater follows on the ground so the world streams around the car (like bhop).
         if out.place.is_none() && !frame.held && car.is_on_ground {

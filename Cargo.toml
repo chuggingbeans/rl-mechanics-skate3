@@ -12,4 +12,4 @@ authors = ["chuggingbeans"]
 [workspace.dependencies]
 glam = "0.34"
 # Engine-agnostic Rocket League mechanics framework (separate repository).
-rl_mechanics = { git = "https://github.com/chuggingbeans/rl-mechanics.git", rev = "1c25216ecd894922a5397905997b3e376247c6c2" }
+rl_mechanics = { git = "https://github.com/chuggingbeans/rl-mechanics.git", rev = "3c16191f66f263bb1435ea7d11b65f3f64d74bd6" }

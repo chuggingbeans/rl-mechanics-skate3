@@ -197,7 +197,7 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
 ## Tested
 
 * `cargo test -p rl_mechanics_skate3`: 5 unit tests (host adapter, ABI layout/table, settings rows
-  match the game option tables and RL defaults) + 30 integration tests with a fake flat-floor/arena
+  match the game option tables and RL defaults) + 55 integration tests with a fake flat-floor/arena
   world (incl. draw hook behaviour and old 56-byte host compatibility): skater default, spawn
   positions, enter range + instant enter, exit placement, model switch + settings (Dominus hitbox,
   start boost, camera FOV), pad + keyboard driving to 2300 uu/s with HUD and camera checks,
@@ -247,8 +247,8 @@ quaternion integrated from `ang_vel`. Nothing is drawn while the mod is disabled
 * Hidden runs in the real installed game (0.3.x build 931377, University career spawn
   `308.68, 75.05, -438.96`), scratch profile/config, `--hidden --mute-audio --no-controller
   --menu-open 0 --mod rocket-league=on --plugins-dir dist`:
-  * plugin loads and lists as `PLUGIN "Rocket League Mechanics" 0.1.0 (rocket-league) â€¦, 21 settings`;
-  * the host calls `set_setting` for all 21 rows with the Rocket League defaults (car Octane, start
+  * plugin loads and lists as `PLUGIN "Rocket League Mechanics" 0.1.0 (rocket-league) â€¦, 27 settings`;
+  * the host calls `set_setting` for all 27 rows with the Rocket League defaults (car Octane, start
     boost 100, pad Cross/A, Circle/B, Square/X, Triangle/Y, air roll unbound, exit Share/Back,
     keyboard Rocket League, deadzone 0.20,
     dodge deadzone 0.80, sensitivities 1.0, ball cam On, FOV 90, distance 270, height 100, angle -3,
@@ -294,9 +294,20 @@ the arena high above the Skate 3 map at `ARENA_ORIGIN_M = [0.0, 300.0, 0.0]` gam
   550 uu/s rides up it; slower/sideways bumps still slide and are blocked.
 - HUD in arena mode: `"BLU {b} - {o} ORG  Boost {boost}%  {speed} uu/s"` plus `"  SUP"` when
   supersonic (<= 63 bytes).
-- Hidden test aid: add `arena` to `SKATE3_PLUGIN_TEST` (e.g. `arena drive`, `arena keys`,
-  `arena trace`) for arena world; omit it (or add `map`) for Skate 3 map mode. Tests use
-  `Game::new("arena")` and `map_game("")`.
-
-Arena collision has no curved corners yet (rectangular box) and no arena meshes yet (next phase).
+- Hidden test aid: add `arena` to `SKATE3_PLUGIN_TEST` for Free Play arena, `match` for Match arena
+  (e.g. `arena match drive`); omit both (or add `map`) for Skate 3 map mode. Tests use
+  `Game::new("arena")` (Free Play) and `Game::new("arena match")` (Match).
+- Free Play vs Match: Free Play disables arena goal/score/kickoff-reset (ball may enter the net and
+  stays; pads still respawn); Match keeps goals/score/kickoff. HUD top-centre shows `FREE PLAY` in
+  Free Play, scoreboard + goal banner in Match.
+- Infinite Boost (On default): in Free Play the car's boost stays at 100% every tick (arena and
+  map, in car).
+- Free Play reset controls: Reset Ball (pad default D-pad Down / F6), Reset Car (pad default
+  D-pad Up / F8), Reset All (pad default D-pad Right / R); rebindable via settings rows.
+- 2D HUD via appended `draw_rect`/`draw_text` hooks: boost bar fill follows boost, `FREE PLAY` /
+  score text, current pad names in hints, `FLIP RESET` tag for 0.6 s after an airborne
+  all-wheel ball touch (log contains `flip reset`). Hosts without the hooks get zero 2D calls and a
+  <=63-byte `out.hud` fallback.
+- Arena collision has no curved corners yet (rectangular box); arena meshes, wheels, boost flames
+  and car audio are still not drawn (next phase).
 `ARENA_ORIGIN_M` must be added to all core->engine positions in arena mode (draws, camera, place).

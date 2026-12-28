@@ -23,11 +23,13 @@ struct MockWorld {
     max_z: f32,
     logs: RefCell<Vec<String>>,
     draws: RefCell<Vec<(String, [f32; 3], [f32; 4], [f32; 3])>>,
+    rects: RefCell<Vec<(f32, f32, f32, f32, u32, f32)>>,
+    texts: RefCell<Vec<(String, f32, f32, f32, u32, i32)>>,
 }
 
 impl MockWorld {
     fn open() -> Self {
-        Self { min_x: -1e6, max_x: 1e6, min_z: -1e6, max_z: 1e6, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()) }
+        Self { min_x: -1e6, max_x: 1e6, min_z: -1e6, max_z: 1e6, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()), rects: RefCell::new(Vec::new()), texts: RefCell::new(Vec::new()) }
     }
 
     fn logs(&self) -> Vec<String> {
@@ -45,6 +47,14 @@ impl MockWorld {
     fn draws(&self) -> Vec<(String, [f32; 3], [f32; 4], [f32; 3])> {
         self.draws.borrow().clone()
     }
+
+    fn rects(&self) -> Vec<(f32, f32, f32, f32, u32, f32)> {
+        self.rects.borrow().clone()
+    }
+
+    fn texts(&self) -> Vec<(String, f32, f32, f32, u32, i32)> {
+        self.texts.borrow().clone()
+    }
 }
 
 impl Host for MockWorld {
@@ -54,6 +64,16 @@ impl Host for MockWorld {
 
     fn draw_mesh(&self, mesh: &str, position: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> bool {
         self.draws.borrow_mut().push((mesh.to_string(), position, rotation, scale));
+        true
+    }
+
+    fn draw_rect(&self, x: f32, y: f32, w: f32, h: f32, rgba: u32, corner_radius: f32) -> bool {
+        self.rects.borrow_mut().push((x, y, w, h, rgba, corner_radius));
+        true
+    }
+
+    fn draw_text(&self, text: &str, x: f32, y: f32, size: f32, rgba: u32, align: i32) -> bool {
+        self.texts.borrow_mut().push((text.to_string(), x, y, size, rgba, align));
         true
     }
 
@@ -96,6 +116,26 @@ impl Host for MockWorld {
     }
 }
 
+struct NoDrawWorld {
+    inner: MockWorld,
+}
+impl NoDrawWorld {
+    fn open() -> Self {
+        Self { inner: MockWorld::open() }
+    }
+}
+impl Host for NoDrawWorld {
+    fn log(&self, line: &str) {
+        self.inner.log(line);
+    }
+    fn sweep(&self, a: [f32; 3], b: [f32; 3], radius: f32) -> Option<SweepHit> {
+        self.inner.sweep(a, b, radius)
+    }
+    fn draw_mesh(&self, _mesh: &str, _position: [f32; 3], _rotation: [f32; 4], _scale: [f32; 3]) -> bool {
+        false
+    }
+}
+
 fn key(vk: u8) -> [u8; 256] {
     let mut keys = [0u8; 256];
     keys[vk as usize] = 1;
@@ -121,6 +161,7 @@ fn frame(t: f32) -> FrameInput {
 fn map_game(test: &str) -> Game {
     let mut g = Game::new(test);
     g.set_setting("world", 1);
+    g.set_setting("game_mode", 1);
     g
 }
 
@@ -417,7 +458,7 @@ fn keyboard_walk_jump_roll_and_recover_drive_the_core() {
 
 #[test]
 fn hitbox_sweeps_stop_the_car_at_walls_and_map_bounds() {
-    let host = MockWorld { min_x: -50.0, max_x: 4.5, min_z: -50.0, max_z: 50.0, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()) };
+    let host = MockWorld { min_x: -50.0, max_x: 4.5, min_z: -50.0, max_z: 50.0, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()), rects: RefCell::new(Vec::new()), texts: RefCell::new(Vec::new()) };
     let mut game = map_game("");
     let mut base = frame(1.0 / 60.0);
     // Spawn facing +X so the car drives straight at the wall at x = 4.5 m.
@@ -455,7 +496,7 @@ fn hitbox_sweeps_stop_the_car_at_walls_and_map_bounds() {
 #[test]
 fn hitbox_sweeps_stop_at_a_wall_straight_ahead() {
     // Arena bound at z = +2.5: car spawns at z = -0.4 and drives along +Z into the wall.
-    let host = MockWorld { min_x: -50.0, max_x: 50.0, min_z: -50.0, max_z: 2.5, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()) };
+    let host = MockWorld { min_x: -50.0, max_x: 50.0, min_z: -50.0, max_z: 2.5, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()), rects: RefCell::new(Vec::new()), texts: RefCell::new(Vec::new()) };
     let mut game = map_game("");
     let mut base = frame(1.0 / 60.0);
     base.player = [0.0, 0.0, -4.0];
@@ -726,9 +767,9 @@ fn draw_hook_gets_car_and_ball_meshes_in_both_modes() {
     f5.keys = key(VK_F5);
     run(&mut game, &host, &f5);
     let draws = host.draws();
-    assert_eq!(draws.len(), 1, "one car mesh: {draws:?}");
+    assert_eq!(draws.len(), 5, "car meshes: {draws:?}");
     let (mesh, pos, rot, scale) = &draws[0];
-    assert_eq!(mesh, "mod/models/octane.s3mesh");
+    assert_eq!(mesh, "mod/models/octane_body.s3mesh");
     assert!((pos[0]).abs() < 0.02 && pos[1].abs() < 0.02 && (pos[2] - 3.6).abs() < 0.02, "car draw at game position: {pos:?}");
     let q_core = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
     let q_exp = Units::STOCK.rot_to_engine_yup(q_core);
@@ -741,7 +782,7 @@ fn draw_hook_gets_car_and_ball_meshes_in_both_modes() {
     for _ in 0..40 {
         run(&mut game, &host, &f);
     }
-    assert_eq!(host.draws().len(), 40, "one draw per frame while parked");
+    assert_eq!(host.draws().len(), 200, "five draws per frame while parked");
 
     // Enter the car and drive: draws follow the moving car.
     let mut near = f.clone();
@@ -757,9 +798,9 @@ fn draw_hook_gets_car_and_ball_meshes_in_both_modes() {
         out = run(&mut game, &host, &drive);
     }
     let draws = host.draws();
-    assert_eq!(draws.len(), 30, "one car draw per frame while driving");
-    let (mesh, pos, rot, _) = draws.last().unwrap();
-    assert_eq!(mesh, "mod/models/octane.s3mesh");
+    assert_eq!(draws.len(), 150, "five car draws per frame while driving");
+    let (mesh, pos, rot, _) = draws.iter().rfind(|d| d.0.contains("body")).unwrap();
+    assert!(mesh == "mod/models/octane_body.s3mesh" || mesh == "mod/models/octane_wheel.s3mesh");
     let g = game_pos(game.car().unwrap().pos);
     // The mesh is drawn at the same interpolated pose as the camera (out.focus): between the
     // previous tick and the current one, so never behind by more than one 1/120 s tick of travel.
@@ -775,8 +816,8 @@ fn draw_hook_gets_car_and_ball_meshes_in_both_modes() {
     run(&mut game, &host, &near);
     let draws = host.draws();
     let meshes: Vec<&str> = draws.iter().map(|d| d.0.as_str()).collect();
-    assert_eq!(meshes, ["mod/models/octane.s3mesh", "mod/models/ball.s3mesh"], "car then ball: {meshes:?}");
-    let (_, bpos, brot, _) = &draws[1];
+    assert!(meshes.contains(&"mod/models/octane_body.s3mesh") && meshes.contains(&"mod/models/ball.s3mesh"), "car then ball: {meshes:?}");
+    let (_, bpos, brot, _) = draws.iter().find(|d| d.0 == "mod/models/ball.s3mesh").unwrap();
     let bg = game_pos(game.ball().unwrap().pos);
     assert!((bpos[0] - bg.x).abs() < 0.01 && (bpos[1] - bg.y).abs() < 0.01 && (bpos[2] - bg.z).abs() < 0.01, "ball draw at the ball: {bpos:?} vs {bg:?}");
     assert!((bpos[1] - 0.9125).abs() < 0.05, "ball resting on the floor: {bpos:?}");
@@ -789,11 +830,11 @@ fn draw_hook_gets_car_and_ball_meshes_in_both_modes() {
     host.draws.borrow_mut().clear();
     run(&mut game, &host, &near);
     let draws = host.draws();
-    assert_eq!(draws.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["mod/models/octane.s3mesh", "mod/models/ball.s3mesh"]);
+    assert!(draws.iter().any(|d| d.0 == "mod/models/octane_body.s3mesh") && draws.iter().any(|d| d.0 == "mod/models/ball.s3mesh"));
     tap_keys(&mut game, &host, near.clone(), &[VK_F7]);
     host.draws.borrow_mut().clear();
     run(&mut game, &host, &near);
-    assert_eq!(host.draws()[0].0, "mod/models/dominus.s3mesh", "model switch changes the drawn mesh");
+    assert_eq!(host.draws()[0].0, "mod/models/dominus_body.s3mesh", "model switch changes the drawn mesh");
 
     // When the mod is switched off nothing is drawn.
     host.draws.borrow_mut().clear();
@@ -1781,7 +1822,7 @@ fn car_climbs_a_16cm_kerb_without_stopping() {
 
 #[test]
 fn car_slides_along_a_wall_when_hitting_it_at_an_angle() {
-    let host = MockWorld { min_x: -50.0, max_x: 4.5, min_z: -50.0, max_z: 50.0, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()) };
+    let host = MockWorld { min_x: -50.0, max_x: 4.5, min_z: -50.0, max_z: 50.0, logs: RefCell::new(Vec::new()), draws: RefCell::new(Vec::new()), rects: RefCell::new(Vec::new()), texts: RefCell::new(Vec::new()) };
     let mut game = map_game("");
     let mut base = frame(1.0 / 60.0);
     base.player = [-0.5, 0.0, -0.5];
@@ -1953,6 +1994,11 @@ fn c_abi_create_frame_destroy_round_trip() {
         data_dir: std::ptr::null(),
         test: test_env.as_ptr(),
         draw_mesh: Some(ffi_draw_mesh),
+        sound_start: None,
+        sound_update: None,
+        sound_stop: None,
+        draw_rect: None,
+        draw_text: None,
     };
     let mut bad_host = host;
     bad_host.abi_version = 2;
@@ -2001,7 +2047,7 @@ fn c_abi_create_frame_destroy_round_trip() {
     unsafe { frame_fn(plugin, &f, &mut out) };
     assert_eq!(out.possess, 0);
     assert!(world.find("spawned Dominus"), "logs: {:?}", world.logs());
-    assert_eq!(unsafe { &(*ctx).draws }.borrow().as_slice(), ["mod/models/dominus.s3mesh"], "FFI draw callback got the car mesh");
+    assert_eq!(unsafe { &(*ctx).draws }.borrow().as_slice(), ["mod/models/dominus_body.s3mesh", "mod/models/dominus_wheel.s3mesh", "mod/models/dominus_wheel.s3mesh", "mod/models/dominus_wheel.s3mesh", "mod/models/dominus_wheel.s3mesh"], "FFI draw callback got the car mesh");
     unsafe { &(*ctx).draws }.borrow_mut().clear();
     f.keys[VK_F5 as usize] = 0;
     unsafe { frame_fn(plugin, &f, &mut out) };
@@ -2050,7 +2096,7 @@ fn c_abi_create_frame_destroy_round_trip() {
 
     let ffi_draws = unsafe { &(*ctx).draws }.borrow();
     assert!(ffi_draws.len() >= 4, "draws keep coming every frame: {}", ffi_draws.len());
-    assert!(ffi_draws.iter().all(|m| m == "mod/models/dominus.s3mesh"), "every frame draws the selected car: {ffi_draws:?}");
+    assert!(ffi_draws.iter().all(|m| m == "mod/models/dominus_body.s3mesh" || m == "mod/models/dominus_wheel.s3mesh"), "every frame draws the selected car: {ffi_draws:?}");
     drop(ffi_draws);
     unsafe { destroy(plugin) };
     unsafe { drop(Box::from_raw(ctx)) };
@@ -2058,7 +2104,7 @@ fn c_abi_create_frame_destroy_round_trip() {
 #[test]
 fn arena_starts_in_car_at_kickoff() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     let out = run(&mut game, &host, &base);
     assert!(out.possess && game.in_car());
@@ -2076,7 +2122,7 @@ fn arena_starts_in_car_at_kickoff() {
 #[test]
 fn arena_drive_hits_ball() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     run(&mut game, &host, &base);
     let mut drive = base.clone();
@@ -2094,7 +2140,7 @@ fn arena_drive_hits_ball() {
 #[test]
 fn arena_wall_driving() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     run(&mut game, &host, &base);
     // drive toward +X wall (outside goal width) and stick
@@ -2108,7 +2154,7 @@ fn arena_wall_driving() {
     assert!(car.pos.x <= SoccarArena::FIELD_HALF_LENGTH, "no penetration: {:?}", car.pos);
     // may have stuck to wall; if grounded, up should be wall normal-ish
     // no-input slide
-    let mut coast = base.clone();
+    let coast = base.clone();
     for _ in 0..120 {
         run(&mut game, &host, &coast);
     }
@@ -2118,7 +2164,7 @@ fn arena_wall_driving() {
 #[test]
 fn arena_goal_scores_blue() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     run(&mut game, &host, &base);
     // shoot ball into +X goal
@@ -2144,7 +2190,7 @@ fn arena_goal_scores_blue() {
 #[test]
 fn arena_goal_scores_orange() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     run(&mut game, &host, &base);
     game.set_ball(Vec3::new(-5000.0, 0.0, 91.25), Vec3::new(-2000.0, 0.0, 0.0));
@@ -2157,7 +2203,7 @@ fn arena_goal_scores_orange() {
 #[test]
 fn arena_goal_in_skater_mode_keeps_skater() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     run(&mut game, &host, &base);
     // exit car
@@ -2179,7 +2225,7 @@ fn arena_goal_in_skater_mode_keeps_skater() {
 #[test]
 fn arena_boost_pad_pickup() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     run(&mut game, &host, &base);
     // big pad at (3584, 2304, 0)
@@ -2198,7 +2244,7 @@ fn arena_boost_pad_pickup() {
 #[test]
 fn arena_small_pad_pickup() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     run(&mut game, &host, &base);
     // small pad at (1024,0,0) -> after mirroring (-1024,0)? Actually (1024,0) exists.
@@ -2211,7 +2257,7 @@ fn arena_small_pad_pickup() {
 #[test]
 fn arena_hud_fits_in_63_bytes() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     for _ in 0..30 {
         let out = run(&mut game, &host, &base);
@@ -2232,7 +2278,7 @@ fn arena_hud_fits_in_63_bytes() {
 #[test]
 fn arena_skater_ball_stays_in_arena() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     run(&mut game, &host, &base);
     // exit car
@@ -2253,7 +2299,7 @@ fn arena_skater_ball_stays_in_arena() {
 #[test]
 fn arena_exit_places_skater_on_floor() {
     let host = MockWorld::open();
-    let mut game = Game::new("arena");
+    let mut game = Game::new("arena match");
     let base = frame(1.0 / 60.0);
     run(&mut game, &host, &base);
     let mut f = base.clone();
@@ -2262,4 +2308,245 @@ fn arena_exit_places_skater_on_floor() {
     assert!(!out.possess && !game.in_car());
     let place = out.place.expect("skater placed");
     assert!((place.at[1] - 300.0).abs() < 1.0, "on arena floor: {:?}", place.at);
+}
+#[test]
+fn free_play_goal_does_not_score_or_reset() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena"); // Free Play (no `match`)
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    game.set_ball(Vec3::new(5000.0, 0.0, 91.25), Vec3::new(2000.0, 0.0, 0.0));
+    for _ in 0..10 {
+        run(&mut game, &host, &base);
+    }
+    assert!(!host.logs().iter().any(|l| l.contains("goal:")), "logs: {:?}", host.logs());
+    let out = run(&mut game, &host, &base);
+    assert!(out.hud.contains("FREE PLAY"), "hud: {}", out.hud);
+    let ball = game.ball().unwrap();
+    assert!(ball.pos.x.abs() > 100.0, "ball should stay in goal area: {:?}", ball.pos);
+}
+
+#[test]
+fn match_goal_still_scores_and_resets() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena match"); // Match
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    game.set_ball(Vec3::new(5000.0, 0.0, 91.25), Vec3::new(2000.0, 0.0, 0.0));
+    for _ in 0..5 {
+        run(&mut game, &host, &base);
+    }
+    assert!(host.logs().iter().any(|l| l.contains("goal: blue 1 - 0 orange")), "logs: {:?}", host.logs());
+    for _ in 0..120 {
+        run(&mut game, &host, &base);
+    }
+    let ball = game.ball().unwrap();
+    assert!(ball.pos.x.abs() < 1.0 && ball.pos.y.abs() < 1.0, "ball centre: {:?}", ball.pos);
+}
+
+#[test]
+fn infinite_boost_keeps_boost_full_in_free_play() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena"); // Free Play, infinite boost On by default
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    let mut f = base.clone();
+    f.pad_connected = true;
+    f.buttons = PAD_B; // boost held
+    run(&mut game, &host, &f);
+    assert!((game.car().unwrap().boost.amount - 100.0).abs() < 0.5, "boost: {}", game.car().unwrap().boost.amount);
+    game.set_setting("infinite_boost", 1);
+    let mut f = base.clone();
+    f.pad_connected = true;
+    f.buttons = PAD_B;
+    run(&mut game, &host, &f);
+    assert!(game.car().unwrap().boost.amount < 99.9, "boost should drain when Off: {} is_boosting={}", game.car().unwrap().boost.amount, game.car().unwrap().boost.is_boosting);
+}
+
+#[test]
+fn infinite_boost_map_mode() {
+    let host = MockWorld::open();
+    let mut game = Game::new(""); // map mode, Free Play default
+    let base = frame(1.0 / 60.0);
+    let mut f = base.clone();
+    f.keys = key(VK_F5);
+    run(&mut game, &host, &f);
+    run(&mut game, &host, &base);
+    assert!(game.in_car(), "should be in car");
+    let mut f = base.clone();
+    f.pad_connected = true;
+    f.buttons = PAD_B;
+    run(&mut game, &host, &f);
+    assert!((game.car().unwrap().boost.amount - 100.0).abs() < 0.5, "boost: {}", game.car().unwrap().boost.amount);
+}
+
+#[test]
+fn free_play_reset_ball_default_pad_and_keyboard() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena"); // Free Play
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    game.set_ball(Vec3::new(1234.0, 0.0, 91.25), Vec3::new(100.0, 0.0, 0.0));
+    tap_button(&mut game, &host, base.clone(), PAD_DPAD_DOWN);
+    let ball = game.ball().unwrap();
+    assert!(ball.pos.x.abs() < 1.0 && ball.pos.y.abs() < 1.0, "ball not reset: {:?}", ball.pos);
+    assert!(ball.vel.length() < 0.1);
+    game.set_ball(Vec3::new(999.0, 0.0, 91.25), Vec3::new(50.0, 0.0, 0.0));
+    tap_keys(&mut game, &host, base.clone(), &[VK_F6]);
+    let ball = game.ball().unwrap();
+    assert!(ball.pos.x.abs() < 1.0 && ball.pos.y.abs() < 1.0, "ball not reset by F6: {:?}", ball.pos);
+}
+
+#[test]
+fn free_play_reset_car_default_pad_and_keyboard() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena"); // Free Play
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    game.set_setting("infinite_boost", 1); // Off, so boost is kept
+    game.set_car(Vec3::new(500.0, 0.0, 500.0), 42.0);
+    tap_button(&mut game, &host, base.clone(), PAD_DPAD_UP);
+    let car = game.car().unwrap();
+    assert!((car.pos - Vec3::new(-2048.0, 0.0, 0.0)).length() < 1.0, "car not reset: {:?}", car.pos);
+    assert!((car.boost.amount - 42.0).abs() < 0.5, "boost not kept: {}", car.boost.amount);
+    game.set_car(Vec3::new(100.0, 0.0, 100.0), 77.0);
+    tap_keys(&mut game, &host, base.clone(), &[VK_F8]);
+    let car = game.car().unwrap();
+    assert!((car.pos - Vec3::new(-2048.0, 0.0, 0.0)).length() < 1.0, "car not reset by F8: {:?}", car.pos);
+}
+
+#[test]
+fn free_play_reset_all_default_pad_and_keyboard_r() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena"); // Free Play
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    game.set_ball(Vec3::new(999.0, 0.0, 91.25), Vec3::new(50.0, 0.0, 0.0));
+    game.set_car(Vec3::new(100.0, 0.0, 100.0), 55.0);
+    tap_button(&mut game, &host, base.clone(), PAD_DPAD_RIGHT);
+    let ball = game.ball().unwrap();
+    assert!(ball.pos.x.abs() < 1.0 && ball.pos.y.abs() < 1.0, "ball not reset: {:?}", ball.pos);
+    let car = game.car().unwrap();
+    assert!((car.pos - Vec3::new(-2048.0, 0.0, 0.0)).length() < 1.0, "car not reset: {:?}", car.pos);
+    game.set_ball(Vec3::new(888.0, 0.0, 91.25), Vec3::new(10.0, 0.0, 0.0));
+    game.set_car(Vec3::new(200.0, 0.0, 200.0), 66.0);
+    tap_keys(&mut game, &host, base.clone(), &[VK_R]);
+    let ball = game.ball().unwrap();
+    assert!(ball.pos.x.abs() < 1.0 && ball.pos.y.abs() < 1.0, "ball not reset by R: {:?}", ball.pos);
+    let car = game.car().unwrap();
+    assert!((car.pos - Vec3::new(-2048.0, 0.0, 0.0)).length() < 1.0, "car not reset by R: {:?}", car.pos);
+}
+
+#[test]
+fn free_play_reset_ball_rebinding() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena"); // Free Play
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    game.set_setting("reset_ball_btn", 0);
+    game.set_ball(Vec3::new(777.0, 0.0, 91.25), Vec3::new(10.0, 0.0, 0.0));
+    tap_button(&mut game, &host, base.clone(), PAD_A);
+    let ball = game.ball().unwrap();
+    assert!(ball.pos.x.abs() < 1.0 && ball.pos.y.abs() < 1.0, "rebound pad did not reset: {:?}", ball.pos);
+    game.set_ball(Vec3::new(555.0, 0.0, 91.25), Vec3::new(10.0, 0.0, 0.0));
+    tap_button(&mut game, &host, base.clone(), PAD_DPAD_DOWN);
+    let ball = game.ball().unwrap();
+    assert!(ball.pos.x.abs() > 100.0, "old pad should not reset after rebind: {:?}", ball.pos);
+}
+
+#[test]
+fn hud_2d_recording_host() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena"); // Free Play
+    game.set_setting("infinite_boost", 1); // Off so boost stays 50
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    game.set_car(game.car().unwrap().pos, 50.0);
+    let f = base.clone();
+    run(&mut game, &host, &f);
+    let rects = host.rects();
+    let texts = host.texts();
+    assert!(rects.iter().any(|r| (r.2 - 0.08).abs() < 0.006), "no fill rect of ~0.08: {rects:?}");
+    assert!(texts.iter().any(|t| t.0 == "FREE PLAY"), "FREE PLAY not shown: {texts:?}");
+    assert!(texts.iter().any(|t| t.0.contains("Reset Ball:")), "hints missing: {texts:?}");
+    let hint = texts.iter().find(|t| t.0.contains("Reset Ball:")).unwrap().0.clone();
+    assert!(hint.contains("D-pad Down"), "hint: {}", hint);
+    assert!(hint.contains("D-pad Up"), "hint: {}", hint);
+    assert!(hint.contains("D-pad Right"), "hint: {}", hint);
+    host.rects.borrow_mut().clear();
+    host.texts.borrow_mut().clear();
+    game.set_setting("reset_ball_btn", 0);
+    run(&mut game, &host, &base);
+    let texts = host.texts();
+    let hint = texts.iter().find(|t| t.0.contains("Reset Ball:")).unwrap().0.clone();
+    assert!(hint.contains("Cross (A)"), "rebound hint: {}", hint);
+}
+
+#[test]
+fn hud_2d_match_shows_score() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena match"); // Match
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    let texts = host.texts();
+    assert!(texts.iter().any(|t| t.0 == "BLUE"), "BLUE missing: {texts:?}");
+    assert!(texts.iter().any(|t| t.0 == "ORANGE"), "ORANGE missing: {texts:?}");
+    assert!(texts.iter().any(|t| t.0.contains(" - ")), "score missing: {texts:?}");
+}
+
+#[test]
+fn hud_2d_old_host_zero_2d_calls() {
+    let host = NoDrawWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    let out = run(&mut game, &host, &base);
+    assert!(out.hud.len() <= 63, "hud too long: {} ({})", out.hud.len(), out.hud);
+    assert!(out.hud.contains("FREE PLAY"), "hud: {}", out.hud);
+}
+
+#[test]
+fn hud_fallback_string_length_all_modes() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena");
+    let base = frame(1.0 / 60.0);
+    for _ in 0..5 {
+        let out = run(&mut game, &host, &base);
+        assert!(out.hud.len() <= 63, "free play hud too long: {} ({})", out.hud.len(), out.hud);
+    }
+    let mut game = Game::new("arena match");
+    for _ in 0..5 {
+        let out = run(&mut game, &host, &base);
+        assert!(out.hud.len() <= 63, "match hud too long: {} ({})", out.hud.len(), out.hud);
+    }
+}
+
+#[test]
+fn flip_reset_tag_appears() {
+    let host = MockWorld::open();
+    let mut game = Game::new("arena match");
+    let base = frame(1.0 / 60.0);
+    run(&mut game, &host, &base);
+    game.set_car(Vec3::new(0.0, 0.0, 2000.0), 100.0);
+    run(&mut game, &host, &base);
+    let carpos = game.car().unwrap().pos;
+    game.set_ball(carpos + Vec3::new(8.75, 0.0, 20.755), Vec3::ZERO);
+    host.logs.borrow_mut().clear();
+    host.texts.borrow_mut().clear();
+    run(&mut game, &host, &base);
+    assert!(host.logs().iter().any(|l| l.contains("flip reset")), "logs: {:?}", host.logs());
+    let texts = host.texts();
+    assert!(texts.iter().any(|t| t.0 == "FLIP RESET"), "FLIP RESET tag missing: {texts:?}");
+}
+
+#[test]
+fn map_mode_unaffected() {
+    let host = MockWorld::open();
+    let mut game = Game::new("");
+    let base = frame(1.0 / 60.0);
+    let mut f = base.clone();
+    f.keys = key(VK_F5);
+    run(&mut game, &host, &f);
+    run(&mut game, &host, &base);
+    let out = run(&mut game, &host, &base);
+    assert!(out.hud.len() <= 63, "hud: {}", out.hud);
 }

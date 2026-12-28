@@ -128,12 +128,13 @@ Hidden runs with screenshots: the parked Octane beside the skater, the Octane in
 camera while driving (HUD: `Octane 2300 uu/s (23.0 m/s) Boost 0% SUPERSONIC`; FOV 90 horizontal
 -> 58.7 vertical), and the ball (RL ball diameter 1.825 m vs car length 1.18 m) with its texture;
 `SKATE3_PLUGIN_TEST=drive` shows the car bottom-centre, `=ball` shows ball cam with the ball
-centred and the car at the bottom. The host now logs `21 settings` and calls `set_setting` for
-every row with the RL defaults above. Hidden test aid unchanged:
+centred and the car at the bottom. The host now logs `27 settings` and calls `set_setting` for
+every row with the RL defaults above (incl. Game Mode, Infinite Boost, and Free Play reset
+Ball/Car/All). Hidden test aid unchanged:
 `SKATE3_PLUGIN_TEST="drive|ball|spawn"`.
 
 ## Not there yet
-* **Visuals now work** — the CE host's appended `draw_mesh` hook draws the car and ball (Octane /
+* **Visuals (partial)** - the CE host's appended `draw_mesh` hook draws the car body and ball (Octane /
   Dominus `.s3mesh` + embedded PNG textures) every frame, in both skater and car modes; nothing is
   drawn while the mod is disabled. Converted models go in `mod/models/` (`.glb` + `.s3mesh`),
   copied by the pack build from a local `--assets-dir` (third-party assets are not in this repo).
@@ -152,7 +153,7 @@ crates/rl_mechanics_skate3/          Rust cdylib + rlib (the plugin)
   src/abi.rs                         Skate 3 CE plugin ABI v1 structs + exported s3_plugin_api + callbacks (draw_mesh appended)
   src/host.rs                        Host trait over host->sweep/log, WorldAdapter (core CollisionWorld); Host::draw_mesh
   src/game.rs                        state machine: skater/car modes, spawning, enter/exit, ticks, camera, HUD, submit_draws()
-  tests/plugin_tests.rs              30 integration tests + 5 unit tests = 35 (incl. draw hook + old 56-byte host compat + settings/camera/keybind + camera lag/landing/vertical/air-roll (directional + free) + coasting/kerb/wall-slide/void-recovery tests)
+  tests/plugin_tests.rs              55 integration tests + 5 unit tests = 60 (incl. draw hook + old 56-byte host compat + settings/camera/keybind + camera lag/landing/vertical/air-roll (directional + free) + coasting/kerb/wall-slide/void-recovery + Free Play/Match, infinite boost, resets, 2D HUD, flip-reset)
   pack/                              info.json, thumb.png, README.txt staged into RocketLeague.sce
   tools/build_pack.py                release build (static CRT) -> dist/RocketLeague.sce + optional --install; copies .s3mesh too
   tools/blender_export_s3mesh.py     Blender: export a game static mesh (.s3mesh) + embedded PNG textures
@@ -162,7 +163,7 @@ docs/SKATE3_PLUGIN.md                design, ABI notes, implementation status, t
 ## Build & test
 
 ```bash
-cargo test -p rl_mechanics_skate3          # 5 unit + 30 integration tests = 35
+cargo test -p rl_mechanics_skate3          # 5 unit + 55 integration tests = 60
 python crates/rl_mechanics_skate3/tools/build_pack.py            # release DLL + dist/RocketLeague.sce
 ```
 
@@ -202,5 +203,11 @@ authors. The `rl_mechanics` framework is MIT; Skate 3 CE plugin ABI header is GP
 
 Set the World mod-page row to **Rocket League arena** (default) to drive in the built-in soccar
 arena instead of a Skate 3 map: analytic SoccarArena collision, kickoff, boost pads, goals with
-a 1.2 s reset, and wall driving via 	ry_stick_to_wall. Hidden test aid: add rena to
-SKATE3_PLUGIN_TEST (e.g. rena drive); omit it (or add map) for Skate 3 map mode.
+a 1.2 s reset, and wall driving via 	ry_stick_to_wall. Game Mode row (Free Play default /
+Match): in Free Play the arena goal/score/kickoff-reset logic is disabled (ball may enter the
+net and stays; pads still respawn); Match keeps goals/score/kickoff. Infinite Boost (On default)
+keeps the car's boost at 100% every tick in Free Play (arena and map, in car). Free Play reset
+controls: Reset Ball (pad default D-pad Down / F6), Reset Car (pad default D-pad Up / F8),
+Reset All (pad default D-pad Right / R). Hidden test aid: add `arena` to SKATE3_PLUGIN_TEST for
+Free Play arena, `match` for Match arena (e.g. `arena match drive`); omit both (or add `map`)
+for Skate 3 map mode.

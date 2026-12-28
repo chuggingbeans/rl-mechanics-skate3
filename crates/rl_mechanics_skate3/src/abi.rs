@@ -45,6 +45,43 @@ pub type S3DrawMeshFn = Option<
     ) -> c_int,
 >;
 
+pub type S3SoundStartFn = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        id: u32,
+        name: *const c_char,
+        volume: f32,
+        pitch: f32,
+        looped: u32,
+    ) -> c_int,
+>;
+pub type S3SoundUpdateFn = Option<
+    unsafe extern "C" fn(context: *mut c_void, id: u32, volume: f32, pitch: f32) -> c_int,
+>;
+pub type S3SoundStopFn = Option<unsafe extern "C" fn(context: *mut c_void, id: u32) -> c_int>;
+pub type S3DrawRectFn = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rgba: u32,
+        corner_radius: f32,
+    ) -> c_int,
+>;
+pub type S3DrawTextFn = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        text: *const c_char,
+        x: f32,
+        y: f32,
+        size: f32,
+        rgba: u32,
+        align: c_int,
+    ),
+>;
+
 /// `S3PluginHost`: what the game offers the plugin (valid while it is loaded).
 ///
 /// `pack_dir`, `data_dir`, `test` are the ABI v1 fields; `draw_mesh` was appended after ABI v1 (a
@@ -61,6 +98,11 @@ pub struct S3PluginHost {
     pub data_dir: *const c_char,
     pub test: *const c_char,
     pub draw_mesh: S3DrawMeshFn,
+    pub sound_start: S3SoundStartFn,
+    pub sound_update: S3SoundUpdateFn,
+    pub sound_stop: S3SoundStopFn,
+    pub draw_rect: S3DrawRectFn,
+    pub draw_text: S3DrawTextFn,
 }
 
 /// `S3PluginSetting`: one row of the mod's page.
@@ -185,7 +227,7 @@ pub struct S3PluginApi {
 // Settings rows
 // ---------------------------------------------------------------------------------------------
 
-const SETTING_COUNT: usize = 22;
+const SETTING_COUNT: usize = 27;
 
 #[repr(transparent)]
 struct SyncSettings([S3PluginSetting; SETTING_COUNT]);
@@ -279,6 +321,11 @@ static SETTINGS: SyncSettings = SyncSettings([
         3
     ),
     setting!("world", "World", "Rocket League arena\nSkate 3 map", 0),
+    setting!("game_mode", "Game Mode", "Free Play\nMatch", 0),
+    setting!("infinite_boost", "Infinite Boost", "On\nOff", 0),
+    setting!("reset_ball_btn", "Free Play: Reset Ball (Pad)", "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 9),
+    setting!("reset_car_btn", "Free Play: Reset Car (Pad)", "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 8),
+    setting!("reset_all_btn", "Free Play: Reset All (Pad)", "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right", 11),
 ]);
 
 /// Version of the plugin, as a NUL-terminated header C string and a Rust `&str`.
@@ -358,6 +405,17 @@ impl Host for FfiHost {
         let Ok(mesh) = std::ffi::CString::new(mesh) else { return false };
         unsafe { draw(self.host.context, mesh.as_ptr(), position.as_ptr(), rotation.as_ptr(), scale.as_ptr()) != 0 }
     }
+
+    fn draw_rect(&self, x: f32, y: f32, w: f32, h: f32, rgba: u32, corner_radius: f32) -> bool {
+        let Some(draw) = self.host.draw_rect else { return false };
+        unsafe { draw(self.host.context, x, y, w, h, rgba, corner_radius) != 0 }
+    }
+
+    fn draw_text(&self, text: &str, x: f32, y: f32, size: f32, rgba: u32, align: i32) -> bool {
+        let Some(draw) = self.host.draw_text else { return false };
+        let Ok(text) = std::ffi::CString::new(text) else { return false };
+        unsafe { draw(self.host.context, text.as_ptr(), x, y, size, rgba, align); true }
+    }
 }
 
 struct Instance {
@@ -400,6 +458,11 @@ unsafe extern "C" fn plugin_create(host: *const S3PluginHost) -> *mut c_void {
             data_dir: ptr::null(),
             test: ptr::null(),
             draw_mesh: None,
+            sound_start: None,
+            sound_update: None,
+            sound_stop: None,
+            draw_rect: None,
+            draw_text: None,
         };
         ptr::copy_nonoverlapping(host as *const u8, &mut full as *mut S3PluginHost as *mut u8, copy_n);
         let has_draw = copy_n >= std::mem::size_of::<S3PluginHost>() && full.draw_mesh.is_some();
@@ -528,7 +591,7 @@ mod tests {
         assert_eq!(offset_of!(S3PluginHit, position), 4);
         assert_eq!(offset_of!(S3PluginHit, normal), 16);
 
-        assert_eq!(size_of::<S3PluginHost>(), 64);
+        assert_eq!(size_of::<S3PluginHost>(), 104);
         assert_eq!(offset_of!(S3PluginHost, abi_version), 0);
         assert_eq!(offset_of!(S3PluginHost, size), 4);
         assert_eq!(offset_of!(S3PluginHost, context), 8);
@@ -539,6 +602,11 @@ mod tests {
         assert_eq!(offset_of!(S3PluginHost, test), 48);
         // Appended after ABI v1 (host from before it: 56 bytes).
         assert_eq!(offset_of!(S3PluginHost, draw_mesh), 56);
+        assert_eq!(offset_of!(S3PluginHost, sound_start), 64);
+        assert_eq!(offset_of!(S3PluginHost, sound_update), 72);
+        assert_eq!(offset_of!(S3PluginHost, sound_stop), 80);
+        assert_eq!(offset_of!(S3PluginHost, draw_rect), 88);
+        assert_eq!(offset_of!(S3PluginHost, draw_text), 96);
 
         assert_eq!(size_of::<S3PluginSetting>(), 32);
         assert_eq!(offset_of!(S3PluginSetting, key), 0);
@@ -634,6 +702,11 @@ mod tests {
                 "camera_stiffness",
                 "camera_swivel_speed",
                 "world",
+                "game_mode",
+                "infinite_boost",
+                "reset_ball_btn",
+                "reset_car_btn",
+                "reset_all_btn",
             ]
         );
         let pad = "Cross (A)\nCircle (B)\nSquare (X)\nTriangle (Y)\nL1 (LB)\nR1 (RB)\nL3 (LS)\nR3 (RS)\nD-pad Up\nD-pad Down\nD-pad Left\nD-pad Right";
@@ -665,6 +738,11 @@ mod tests {
                 "0.0\n0.1\n0.2\n0.3\n0.4\n0.5\n0.6\n0.7\n0.8\n0.9\n1.0",
                 "1.0\n1.5\n2.0\n2.5\n3.0\n3.5\n4.0\n4.5\n5.0\n6.0\n7.0\n8.0\n9.0\n10.0",
                 "Rocket League arena\nSkate 3 map",
+                "Free Play\nMatch",
+                "On\nOff",
+                pad,
+                pad,
+                pad,
             ]
         );
         let d = crate::game::Settings::default();
@@ -693,6 +771,11 @@ mod tests {
                 d.camera_stiffness,
                 d.camera_swivel_speed,
                 d.world,
+                d.game_mode,
+                d.infinite_boost,
+                d.reset_ball_btn,
+                d.reset_car_btn,
+                d.reset_all_btn,
             ],
             "defaults stay in sync with Settings::default()"
         );
